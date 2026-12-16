@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Version>1.0.1</Version>
+    <Authors>LVM-Mobile</Authors>
+    <Copyright>Copyright (c) 2026 LVM-Mobile</Copyright>
+    <Description>Read classic Outlook for Mac OLK15 catalogs, message records, calendar data and MIME blocks.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>olk15;outlook;macos;mail</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- MimeKit 4.17.0 requests Pkcs 10.0.0. Keep the patched minimum in the published package. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
+    <PackageReference Include="MimeKit" Version="4.17.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.11" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
+    <None Include="../../README.md;../../LICENSE" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

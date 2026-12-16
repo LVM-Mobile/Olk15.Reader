@@ -1,0 +1,12 @@
+bin/
+obj/
+artifacts/
+.vs/
+.idea/
+.DS_Store
+*.user
+*.sqlite*
+*.olk15*
+*.eml
+*.zip
+*.nupkg

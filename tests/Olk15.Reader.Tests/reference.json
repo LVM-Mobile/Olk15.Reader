@@ -1,0 +1,27 @@
+[
+  {
+    "name": "mime-html",
+    "data": "AP8BPABoAHQAbQBsAD4APABiAG8AZAB5AD4AIgQ1BEEEQgQgADzYDd88AC8AYgBvAGQAeQA+ADwALwBoAHQAbQBsAD4A/w==",
+    "expected": "<html><body>Тест 🌍</body></html>"
+  },
+  {
+    "name": "subject-only",
+    "data": "IgQ1BEEEQgQ=",
+    "expected": null
+  },
+  {
+    "name": "truncated",
+    "data": "PABoAHQAbQBsAD4APABiAG8AZAB5AD4AIgQ1BEEEQgQgADzYDd88AC8AYgBvAGQAeQA+ADwALwBoAHQAbQBsAD4=",
+    "expected": null
+  },
+  {
+    "name": "ambiguous",
+    "data": "PABoAHQAbQBsAD4APABiAG8AZAB5AD4AIgQ1BEEEQgQgADzYDd88AC8AYgBvAGQAeQA+ADwALwBoAHQAbQBsAD4APABoAHQAbQBsAD4APABiAG8AZAB5AD4AIgQ1BEEEQgQgADzYDd88AC8AYgBvAGQAeQA+ADwALwBoAHQAbQBsAD4A",
+    "expected": null
+  },
+  {
+    "name": "wrong-endian",
+    "data": "ADwAaAB0AG0AbAA+ADwAYgBvAGQAeQA+BCIENQRBBEIAINg83w0APAAvAGIAbwBkAHkAPgA8AC8AaAB0AG0AbAA+",
+    "expected": null
+  }
+]
