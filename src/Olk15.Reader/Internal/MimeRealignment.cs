@@ -72,7 +72,7 @@ internal static class MimeRealignment
         return breaks == RequiredLineBreaks;
     }
 
-    internal static bool Matches(ReadOnlySpan<byte> encoded, ReadOnlySpan<byte> candidate,
+    internal static ReplacementStatus? CheckCopy(ReadOnlySpan<byte> encoded, ReadOnlySpan<byte> candidate,
         int offset, List<AlignmentChange> transitions)
     {
         Span<byte> expected = stackalloc byte[EncodedLineLength];
@@ -82,7 +82,7 @@ internal static class MimeRealignment
         {
             var line = encoded[range].TrimEnd("\r"u8);
             if (line.IsEmpty) continue;
-            if (candidate.IsEmpty) return false;
+            if (candidate.IsEmpty) return ReplacementStatus.ContentMismatch;
 
             int count = Math.Min(DecodedLineLength, candidate.Length);
             Base64.EncodeToUtf8(candidate[..count], expected, out _, out int written);
@@ -95,24 +95,28 @@ internal static class MimeRealignment
             {
                 transitionLines++;
                 var change = transitions[index];
-                if (transitionLines > MaxTransitionLines ||
-                    !MatchesTransition(line, expected[..written], change.Offset - start, shift, change.Shift))
-                    return false;
+                if (transitionLines > MaxTransitionLines) return ReplacementStatus.InsufficientEvidence;
+                if (!MatchesTransition(line, expected[..written], change.Offset - start, shift, change.Shift))
+                    return ReplacementStatus.ContentMismatch;
                 continue;
             }
 
             int erasure = line.IndexOf(Erasure);
             if (erasure >= 0)
             {
-                if (sawErasure || shift == 0 || written != line.Length || expected[erasure] == '=') return false;
+                if (sawErasure || shift == 0 || written != line.Length || expected[erasure] == '=')
+                    return ReplacementStatus.ContentMismatch;
                 sawErasure = true;
                 expected[erasure] = Erasure;
             }
-            if (!MatchesLine(line, expected[..written], shift)) return false;
+            if (!MatchesLine(line, expected[..written], shift)) return ReplacementStatus.ContentMismatch;
             matchingLines++;
         }
 
-        return candidate.IsEmpty && matchingLines >= MinMatchingLines * Math.Max(1, transitionLines);
+        if (!candidate.IsEmpty) return ReplacementStatus.ContentMismatch;
+        if (matchingLines < MinMatchingLines * Math.Max(1, transitionLines))
+            return ReplacementStatus.InsufficientEvidence;
+        return null;
     }
 
     private static bool MatchesTransition(ReadOnlySpan<byte> line, ReadOnlySpan<byte> expected,

@@ -1,0 +1,23 @@
+name: CI
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore -p:NuGetAuditMode=all -warnaserror
+      - run: dotnet run --file tools/reference.cs -- --check
+      - run: dotnet test -c Release --no-restore -warnaserror
+      - run: dotnet pack src/Olk15.Reader -c Release --no-build -o artifacts

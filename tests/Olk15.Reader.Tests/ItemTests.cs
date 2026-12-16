@@ -112,17 +112,21 @@ public class ItemTests
         Assert.Equal("hello", recovery.TextBody?.TrimEnd());
     }
 
-    private static byte[] ShiftedSource(byte[] data, int shift, bool closing = true)
+    private static byte[] ShiftedSource(byte[] data, int shift, bool closing = true,
+        int firstLine = 5, int? secondShift = null)
     {
         var lines = Convert.ToBase64String(data, Base64FormattingOptions.InsertLineBreaks).Split("\r\n");
         var prefix = "Subject: sample\rContent-Type: multipart/mixed; boundary=outer\r\r--outer\r" +
             "Content-Type: message/rfc822\r\rSubject: embedded\rContent-Type: multipart/mixed; boundary=inner\r\r" +
             "--inner\rContent-Type: application/octet-stream\rContent-Transfer-Encoding: base64\r\r" +
-            string.Join("\r", lines.Take(5)) + "\r" + lines[5][..20];
-        var tail = Encoding.ASCII.GetBytes(lines[5][20..] + "\r\n" + string.Join("\r\n", lines.Skip(6)) +
+            string.Join("\r", lines.Take(firstLine)) + "\r" + lines[firstLine][..20];
+        var tail = Encoding.ASCII.GetBytes(lines[firstLine][20..] + "\r\n" + string.Join("\r\n", lines.Skip(firstLine + 1)) +
             "\r\n--inner--\r\n" + (closing ? "--outer--\r\n" : ""));
         for (int i = 0; i < tail.Length; i++)
+        {
+            if (i == 3 * 78 && secondShift.HasValue) shift = secondShift.Value;
             tail[i] = (byte)((tail[i] << shift) | (i + 1 == tail.Length ? 0 : tail[i + 1] >> (8 - shift)));
+        }
         return [.. Encoding.ASCII.GetBytes(prefix), .. tail];
     }
 
@@ -163,6 +167,50 @@ public class ItemTests
         using var decoded = new MemoryStream();
         restored.Content!.DecodeTo(decoded);
         Assert.Equal(data, decoded.ToArray());
+    }
+
+    [Fact]
+    public void RejectsRemovedPartsAndKeepsRecoveryAttemptsIndependent()
+    {
+        var data = new byte[1200];
+        new Random(42).NextBytes(data);
+        var item = Read(Block("crSM", ShiftedSource(data, 2)));
+        using var first = item.RestoreMessage();
+        using var second = item.RestoreMessage();
+        var removed = Assert.Single(first.SuspectParts);
+        var current = Assert.Single(second.SuspectParts);
+        var outer = Assert.IsAssignableFrom<Multipart>(first.Message.Body);
+        using var detached = outer[0];
+        outer.RemoveAt(0);
+
+        Assert.Equal(ReplacementStatus.UnknownPart, first.Replace(removed, data));
+        Assert.False(first.TryReplace(removed, data));
+        Assert.Equal(ReplacementStatus.UnknownPart, second.Replace(removed, data));
+        Assert.Equal(ReplacementStatus.ContentMismatch, second.Replace(current, data[..^1]));
+        Assert.Equal(ReplacementStatus.Replaced, second.Replace(current, data));
+        Assert.Equal(ReplacementStatus.UnknownPart, second.Replace(current, data));
+    }
+
+    [Theory]
+    [InlineData(9, ReplacementStatus.InsufficientEvidence)]
+    [InlineData(20, ReplacementStatus.Replaced)]
+    public void RequiresEnoughMatchingLinesAcrossTwoShifts(int lines, ReplacementStatus expected)
+    {
+        var data = new byte[lines * 57];
+        new Random(42).NextBytes(data);
+        var source = ShiftedSource(data, 2, firstLine: 3, secondShift: 6);
+        using var result = Read(Block("crSM", source)).RestoreMessage();
+        var part = Assert.Single(result.SuspectParts);
+        var previous = part.Content;
+        Assert.Equal(expected, result.Replace(part, data));
+        if (expected == ReplacementStatus.InsufficientEvidence)
+        {
+            var alternative = data.ToArray();
+            alternative[3 * 57 + 15] ^= 1; // Only the uncertain bytes differ.
+            Assert.Equal(ReplacementStatus.InsufficientEvidence, result.Replace(part, alternative));
+            Assert.Same(previous, part.Content);
+            Assert.Same(part, Assert.Single(result.SuspectParts));
+        }
     }
 
     [Fact]
@@ -313,8 +361,55 @@ public class ItemTests
         Assert.True(stream.CanRead);
     }
 
-    private sealed class NonSeekable(byte[] data) : MemoryStream(data)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReadAsyncHonorsPositionLimitAndStreamOwnership(bool seekable)
+    {
+        byte[] record = Record((0x1f000001, Encoding.Unicode.GetBytes("Test")));
+        byte[] bytes = [0, .. record];
+        using MemoryStream source = seekable ? new MemoryStream(bytes) : new NonSeekable(bytes);
+        source.Position = 1;
+        var item = await Olk15Item.ReadAsync(source, record.Length, CancellationToken.None);
+        Assert.Equal("Test", item.Subject);
+        Assert.True(source.CanRead);
+
+        source.Position = 1;
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            Olk15Item.ReadAsync(source, record.Length - 1, CancellationToken.None));
+        Assert.True(source.CanRead);
+    }
+
+    [Fact]
+    public async Task ReadAsyncHonorsCancellationBeforeReading()
+    {
+        using var source = new MemoryStream(Record());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Olk15Item.ReadAsync(source, cancellationToken: new CancellationToken(true)));
+        Assert.Equal(0, source.Position);
+    }
+
+    [Fact]
+    public async Task ReadAsyncStopsBetweenBlocks()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var source = new NonSeekable(Record(), cancellation);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Olk15Item.ReadAsync(source, cancellationToken: cancellation.Token));
+        Assert.Equal(1, source.Position);
+        Assert.True(source.CanRead);
+    }
+
+    private sealed class NonSeekable(byte[] data, CancellationTokenSource? cancelAfterRead = null) : MemoryStream(data)
     {
         public override bool CanSeek => false;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (cancelAfterRead == null) return base.ReadAsync(buffer, cancellationToken);
+            int read = Read(buffer.Span[..1]);
+            cancelAfterRead.Cancel();
+            return ValueTask.FromResult(read);
+        }
     }
 }

@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Olk15.Reader.Tests;
 
-public class PythonReferenceTests
+public class ReferenceTests
 {
     public static IEnumerable<object?[]> Cases()
     {
@@ -16,7 +16,7 @@ public class PythonReferenceTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void RecoversPythonFixture(string name, string data, string? expected)
+    public void ExtractsExpectedHtml(string name, string data, string? expected)
     {
         Assert.NotEmpty(name);
         Assert.Equal(expected, Olk15Message.ExtractHtml(Convert.FromBase64String(data)));

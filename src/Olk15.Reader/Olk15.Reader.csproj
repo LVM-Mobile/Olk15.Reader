@@ -1,10 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
+    <RepositoryUrl>https://github.com/LVM-Mobile/Olk15.Reader</RepositoryUrl>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <DebugType>embedded</DebugType>
     <Authors>LVM-Mobile</Authors>
     <Copyright>Copyright (c) 2026 LVM-Mobile</Copyright>
-    <Description>Read classic Outlook for Mac OLK15 catalogs, message records, calendar data and MIME blocks.</Description>
+    <Description>Read OLK15 mail, attachments, calendars and catalogs from classic Outlook for Mac.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>olk15;outlook;macos;mail</PackageTags>

@@ -8,14 +8,25 @@ public sealed class Olk15Item
 {
     internal Olk15Item(Olk15Kind kind) => Kind = kind;
 
+    /// <summary>Determines which fields and MIME operations are available.</summary>
     public Olk15Kind Kind { get; }
+
+    /// <summary>Local Outlook record identifier.</summary>
     public uint? RecordId { get; internal init; }
+
+    /// <summary>Internet Message-ID, when present.</summary>
     public string? MessageId { get; internal init; }
+
+    /// <summary>Cached subject.</summary>
     public string? Subject { get; internal init; }
+
+    /// <summary>Complete cached HTML region, if found.</summary>
     public string? Html { get; internal init; }
 
     /// <summary>Outlook may truncate the preview.</summary>
     public string? Preview { get; internal init; }
+
+    /// <summary>Null when the attachment list is absent.</summary>
     public int? AttachmentCount { get; internal init; }
 
     /// <summary>iCalendar bytes with the original encoding and line breaks.</summary>
@@ -28,12 +39,23 @@ public sealed class Olk15Item
     public static Olk15Item Read(Stream source, int maxBytes = Olk15Message.DefaultLimit)
         => Olk15BinaryParser.Parse(BoundedStreamReader.Read(source, maxBytes));
 
-    /// <summary>The caller must dispose the returned message.</summary>
+    /// <summary>Reads one file asynchronously and leaves the stream open. Cancellation applies to reading.</summary>
+    public static async Task<Olk15Item> ReadAsync(Stream source, int maxBytes = Olk15Message.DefaultLimit,
+        CancellationToken cancellationToken = default)
+    {
+        var file = await BoundedStreamReader.ReadAsync(source, maxBytes, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Olk15BinaryParser.Parse(file);
+    }
+
+    /// <summary>Parses a message source. Pass false to attempt recovery. Dispose the returned message.</summary>
     public MimeMessage OpenMessage(bool requireClosingBoundary = true)
-        => MimePayloadParser.OpenMessage(PayloadFor(Olk15Kind.MessageSource), requireClosingBoundary);
+        => requireClosingBoundary
+            ? MimePayloadParser.OpenMessage(PayloadFor(Olk15Kind.MessageSource))
+            : RestoreMessage().Message;
 
     /// <summary>Reports suspect parts. Dispose the result after use.</summary>
-    public Olk15Recovery RestoreMessage() => MimePayloadParser.Restore(PayloadFor(Olk15Kind.MessageSource));
+    public Olk15Recovery RestoreMessage() => MimeRecovery.Restore(PayloadFor(Olk15Kind.MessageSource));
 
     /// <summary>The caller must dispose the returned MIME entity.</summary>
     public MimeEntity OpenAttachment() => MimePayloadParser.OpenAttachment(PayloadFor(Olk15Kind.Attachment));
