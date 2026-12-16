@@ -1,12 +1,17 @@
 # Olk15.Reader
 
-Read classic Outlook for Mac snapshots with .NET 10. Outlook is not required.
+.NET 10 library for reading classic Outlook for Mac snapshots without Outlook.
+
+| Input | Data |
+| --- | --- |
+| `.olk15Message` | IDs, subject, preview, HTML, iCalendar bytes, attachment count |
+| `.olk15MsgSource` | Raw MIME and a MimeKit message |
+| `.olk15MsgAttachment` | Raw MIME and a detached MimeKit entity |
+| `Outlook.sqlite` | Mail metadata across accounts |
 
 ## Install
 
-For a published release, run `dotnet add package Olk15.Reader` in your app directory.
-
-To use the local build, run these commands from the repository root.
+Build locally from the repository root.
 
 ```sh
 dotnet pack src/Olk15.Reader -c Release -o artifacts
@@ -15,8 +20,6 @@ dotnet restore path/to/App.csproj --source ./artifacts --source https://api.nuge
 ```
 
 ## Read a file
-
-Pass a file path as the first argument to this console app.
 
 ```csharp
 using Olk15.Reader;
@@ -40,20 +43,13 @@ switch (item.Kind)
 }
 ```
 
-| Input | Available data |
-| --- | --- |
-| `.olk15Message` | IDs, subject, preview, HTML, iCalendar bytes and attachment count |
-| `.olk15MsgSource` | Original MIME payload and a MimeKit message |
-| `.olk15MsgAttachment` | Original MIME payload and a detached MimeKit entity |
-| `Outlook.sqlite` | Mail metadata for all accounts |
+`Read` and `ReadAsync` leave the stream open. The default 32 MiB limit covers input bytes only. MIME parsing allows 4,096 entities and 32 nesting levels.
 
-`Read` and `ReadAsync` start at the current position and leave the stream open. Use `ReadAsync(input, cancellationToken: token)` for cancellable reads. The default `maxBytes` is 32 MiB per file. MIME limits are 4,096 entities and 32 levels. Total memory use can exceed the input size.
+Previews may be truncated. HTML and calendars are optional. Resolve folders and detached files separately. Sanitize HTML and validate attachment paths.
 
-A preview may be truncated. HTML and calendar data are optional. The reader does not join detached files or resolve folders. Sanitize HTML, choose safe attachment paths and keep original bytes for signature checks.
+## Recover a message
 
-## Recover a message source
-
-`OpenMessage()` checks outer multipart delimiters. Call `RestoreMessage()` on a damaged source to inspect the outcome.
+`OpenMessage()` checks outer multipart boundaries. For damaged sources, inspect the recovery result.
 
 ```csharp
 using var recovery = item.RestoreMessage();
@@ -61,15 +57,15 @@ Console.WriteLine(recovery.Status);
 Console.WriteLine($"Parts to verify: {recovery.SuspectParts.Count}");
 ```
 
-- **Unchanged** — The outer check passed or the body was not multipart.
-- **MissingBoundary** — The message may be incomplete even if text is readable.
-- **Realigned** — The reader found a closing delimiter after correcting a Base64 bit shift.
+- **Unchanged** — No framing repair needed.
+- **MissingBoundary** — The message may be incomplete.
+- **Realigned** — A Base64 shift was corrected. Check suspect parts.
 
-For a suspect part, call `recovery.Replace(part, verifiedBytes)`. It returns `Replaced`, `UnknownPart`, `ContentMismatch` or `InsufficientEvidence`. Use `TryReplace` for a boolean result. Verify copies independently. Surviving data alone cannot prove authenticity.
+Use `recovery.Replace(part, verifiedBytes)` with independently verified copies. Keep originals for signature checks.
 
 ## Read a catalog
 
-Close Outlook and use a trusted, checkpointed copy. Keep it unchanged during enumeration. SQLite immutable mode skips locking and change detection. Never delete WAL or rollback journals to bypass snapshot checks.
+Close Outlook first. Use a trusted, checkpointed copy and keep it unchanged. Never delete WAL or rollback journals to bypass checks.
 
 ```csharp
 using Olk15.Reader;
@@ -78,7 +74,7 @@ foreach (var row in Olk15Catalog.Read("Data/Outlook.sqlite"))
     Console.WriteLine(row.RelativePath is null ? "No path" : "Has path");
 ```
 
-Validate paths and timestamp units. Structured logs can expose private fields.
+Validate paths and timestamp units. Avoid logging private fields.
 
 ## Test
 
@@ -87,8 +83,8 @@ dotnet run --file tools/reference.cs -- --check
 dotnet test -c Release
 ```
 
-Omit `-- --check` to regenerate the synthetic fixtures.
+Omit `-- --check` to regenerate fixtures.
 
 ## Credits
 
-MIT licensed. Format research drew on Thomas Maerz’s [olk15-export](https://github.com/thomasmaerz/olk15-export). Development included AI assistance. Dependencies retain their own licenses.
+[MIT license](https://github.com/LVM-Mobile/Olk15.Reader/blob/main/LICENSE). Format research drew on Thomas Maerz’s [olk15-export](https://github.com/thomasmaerz/olk15-export). Developed with AI assistance.
