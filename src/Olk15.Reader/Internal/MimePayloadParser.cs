@@ -57,9 +57,12 @@ internal static class MimePayloadParser
 
     internal static void NormalizeLineEndings(Span<byte> copy)
     {
-        for (int i = 0; i < copy.Length; i++)
-            if (copy[i] == '\r' && (i + 1 == copy.Length || copy[i + 1] != '\n'))
-                copy[i] = (byte)'\n';
+        int i;
+        while ((i = copy.IndexOf((byte)'\r')) >= 0)
+        {
+            if (i + 1 == copy.Length || copy[i + 1] != '\n') copy[i] = (byte)'\n';
+            copy = copy[(i + 1)..];
+        }
     }
 
     internal static MimeParser CreateParser(ReadOnlyMemory<byte> input,

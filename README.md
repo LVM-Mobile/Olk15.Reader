@@ -113,7 +113,10 @@ foreach (var record in ProfileCatalog.Read(catalogPath, accountId))
 Use the same static tree for the catalog and files. Only trusted ordinary files
 are supported. The offline path checks cannot protect against concurrent
 replacement. InspectFiles can parse linked files independently even if other
-files are missing. ReadOffline requires a matching cache record, a linked MIME
+files are missing. For classic 20-byte catalog identifiers, InspectFiles and
+ReadOffline check each source and attachment against the block header exposed
+by `Olk15Item.BlockId`. Other identifier lengths retain the previous path
+and ownership checks. ReadOffline requires a matching cache record, a linked MIME
 source, Message-ID evidence and a known attachment count. It accepts simple
 text or HTML and flat mixed messages with named Base64 attachments. Opt-in
 reconstruction adds detached attachments to a single text or HTML body in
@@ -121,6 +124,33 @@ block order and verifies their decoded hashes after serialization. Unknown
 placement, mixed embedded/detached sets, protected structures, cache-only mail
 and unsupported layouts are withheld. A successful result describes local
 evidence only. Limits are 32 MiB per file and 64 MiB combined input or output.
+
+### Recover a cached HTML representation
+
+For a trusted static tree, call `ProfileRecovery.ReadCachedHtml(root, record)`
+separately. Check `Issue == RecoveryIssue.None` and `Reconstructed` before using
+`Mime`. The catalog must identify the record, folder, sent time and download
+state. The reader checks cached transport headers against the record, requires
+an HTML body, and checks linked attachment blocks, Base64 and decoded hashes.
+Missing CID targets and partial downloads are withheld. To include relocated
+attachments, build `AttachmentIndex.ReadOffline(root)` and pass the result to
+`ReadCachedHtmlWithIndex`. Only missing files with a unique matching block ID
+in the same static tree are eligible. The reader rechecks the ID on each read.
+
+Use `ProfileCatalog.ReadForCache` with an explicit set of relative cache paths
+to allow envelope reconstruction for incoming, visible messages without
+transport headers. The catalog supplies sender, recipients and sent time.
+These messages carry `X-Olk15-Envelope: catalog` and the numeric original
+folder ID. A cached event can be included as a passive `event.ics` attachment
+when the native source is absent. Calendar attachment references and ambiguous
+event structures are withheld. A present native source takes precedence.
+
+The generated message carries `X-Olk15-Recovery: cached-html` and retains
+the original Message-ID. It contains selected headers and the cached HTML.
+It cannot reproduce the original MIME layout, plain-text alternatives, TNEF
+properties or delivery history. TNEF support uses the cached HTML and linked
+files only. It does not decode winmail.dat. A later original may be deduplicated against
+this representation. Keep recovered mail identifiable in the destination.
 
 ### Experimental macOS catalog capture
 

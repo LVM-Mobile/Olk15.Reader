@@ -29,7 +29,7 @@ public sealed class RecoveryResult
 }
 
 /// <summary>Reads only trusted, static offline trees. Never use against a changing directory.</summary>
-public static class ProfileRecovery
+public static partial class ProfileRecovery
 {
     private sealed class Rejected(RecoveryIssue issue) : Exception
     {
@@ -49,19 +49,20 @@ public static class ProfileRecovery
         foreach (var file in record.Files)
         {
             token.ThrowIfCancellationRequested();
-            yield return InspectFile(dataRoot, file.Path, file.Kind, record, token);
+            yield return InspectFile(dataRoot, file.Path, file.Kind, record, token, file.BlockId);
         }
     }
 
     private static FileEvidence InspectFile(string root, string relative, Olk15Kind kind,
-        ProfileRecord record, CancellationToken token)
+        ProfileRecord record, CancellationToken token, string? blockId = null)
     {
         try
         {
             using var input = File.OpenRead(Resolve(root, relative, kind));
             if (input.Length > Olk15Message.DefaultLimit) return new(kind, RecoveryIssue.LimitExceeded, null);
             var item = Olk15Item.Read(input);
-            if (item.Kind != kind) return new(kind, RecoveryIssue.IdentityMismatch, null);
+            if (item.Kind != kind || (blockId is { Length: 40 } && item.BlockId != blockId))
+                return new(kind, RecoveryIssue.IdentityMismatch, null);
             if (kind == Olk15Kind.Message)
                 return new(kind, item.RecordId == record.RecordId ? RecoveryIssue.None : RecoveryIssue.IdentityMismatch, null);
             if (kind == Olk15Kind.MessageSource)
@@ -140,6 +141,8 @@ public static class ProfileRecovery
             {
                 Append(System.Text.Encoding.ASCII.GetBytes(file.BlockId));
                 var item = Load(file.Path, file.Kind);
+                if (file.BlockId.Length == 40 && item.BlockId != file.BlockId)
+                    throw new Rejected(RecoveryIssue.IdentityMismatch);
                 if (file.Kind == Olk15Kind.MessageSource) source = item;
                 else
                 {

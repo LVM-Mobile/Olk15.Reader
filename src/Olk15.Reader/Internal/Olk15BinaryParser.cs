@@ -5,7 +5,7 @@ namespace Olk15.Reader.Internal;
 
 internal static class Olk15BinaryParser
 {
-    private const int HeaderSize = 40;
+    internal const int HeaderSize = 40;
     private const int TypeOffset = 8;
     private const int IdOffset = 12;
     private const int ClassOffset = 16;
@@ -24,21 +24,34 @@ internal static class Olk15BinaryParser
     internal static Olk15Item Parse(ReadOnlyMemory<byte> file)
     {
         var bytes = file.Span;
-        if (bytes.Length < HeaderSize || ReadUInt32(bytes, 0) != Signature || ReadUInt32(bytes, 4) != Version)
-            throw new InvalidDataException("Invalid OLK15 header.");
-
-        uint type = ReadUInt32(bytes, TypeOffset);
-        if (type == RecordType && ReadUInt32(bytes, ClassOffset) == MailClass)
+        var kind = ReadKind(bytes) ?? throw new InvalidDataException("Invalid or unsupported OLK15 header.");
+        if (kind == Olk15Kind.Message)
             return ReadFields(ReadUInt32(bytes, IdOffset), bytes[HeaderSize..]);
+        if (bytes.Length == HeaderSize) throw new InvalidDataException("Empty OLK15 block.");
 
-        if (type != BlockType || ReadUInt32(bytes, IdOffset) != MailClass || bytes.Length == HeaderSize)
-            throw new InvalidDataException("Unsupported or empty OLK15 block.");
+        return new Olk15Item(kind)
+        {
+            BlockId = BlockId(bytes),
+            MimePayload = file[HeaderSize..]
+        };
+    }
 
-        var tag = bytes.Slice(TagOffset, 4);
-        var kind = tag.SequenceEqual("crSM"u8) ? Olk15Kind.MessageSource :
-                   tag.SequenceEqual("cttA"u8) ? Olk15Kind.Attachment :
-                   throw new InvalidDataException("Unknown OLK15 block tag.");
-        return new Olk15Item(kind) { MimePayload = file[HeaderSize..] };
+    internal static string BlockId(ReadOnlySpan<byte> header) =>
+        Convert.ToHexString(header[IdOffset..TagOffset]);
+
+    internal static Olk15Kind? ReadKind(ReadOnlySpan<byte> header)
+    {
+        if (header.Length < HeaderSize || ReadUInt32(header, 0) != Signature ||
+            ReadUInt32(header, 4) != Version) return null;
+
+        uint type = ReadUInt32(header, TypeOffset);
+        if (type == RecordType && ReadUInt32(header, ClassOffset) == MailClass) return Olk15Kind.Message;
+        if (type != BlockType || ReadUInt32(header, IdOffset) != MailClass) return null;
+
+        var tag = header.Slice(TagOffset, 4);
+        if (tag.SequenceEqual("crSM"u8)) return Olk15Kind.MessageSource;
+        if (tag.SequenceEqual("cttA"u8)) return Olk15Kind.Attachment;
+        return null;
     }
 
     private static Olk15Item ReadFields(uint recordId, ReadOnlySpan<byte> table)
@@ -53,7 +66,7 @@ internal static class Olk15BinaryParser
 
         var payload = table[(int)directorySize..];
         string? messageId = null, subject = null, html = null, preview = null;
-        ReadOnlyMemory<byte> calendar = default;
+        ReadOnlyMemory<byte> calendar = default, headers = default;
         int? attachmentCount = null;
         var seen = new HashSet<Olk15Field>();
         for (int i = 0; i < count; i++)
@@ -71,6 +84,7 @@ internal static class Olk15BinaryParser
             switch (tag)
             {
                 case Olk15Field.MessageId: messageId = Decode(field, Utf8); break;
+                case Olk15Field.TransportHeaders: headers = field.ToArray(); break;
                 case Olk15Field.Subject: subject = Decode(field, Utf16); break;
                 case Olk15Field.Html: html = HtmlExtractor.Extract(field); break;
                 case Olk15Field.Preview: preview = Decode(field, Utf16); break;
@@ -93,6 +107,7 @@ internal static class Olk15BinaryParser
             Html = html,
             Preview = preview,
             Calendar = calendar,
+            TransportHeaders = headers,
             AttachmentCount = attachmentCount
         };
     }

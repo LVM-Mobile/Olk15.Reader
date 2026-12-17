@@ -1,0 +1,6 @@
+[mcp_servers.mailarchiver_postgres]
+command = "/usr/local/bin/python3"
+args = ["-B", "/Users/Vladimir/Projects/Olk15.Reader/.codex/mailarchiver_mcp.py"]
+enabled = true
+enabled_tools = ["verify_test_archive"]
+tool_timeout_sec = 160

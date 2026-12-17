@@ -11,11 +11,17 @@ public sealed class Olk15Item
     /// <summary>Determines which fields and MIME operations are available.</summary>
     public Olk15Kind Kind { get; }
 
+    /// <summary>Classic 20-byte block identifier as uppercase hex. Null for message records.</summary>
+    public string? BlockId { get; internal init; }
+
     /// <summary>Local Outlook record identifier.</summary>
     public uint? RecordId { get; internal init; }
 
     /// <summary>Internet Message-ID, when present.</summary>
     public string? MessageId { get; internal init; }
+
+    /// <summary>Cached transport header bytes. May be absent or incomplete.</summary>
+    public ReadOnlyMemory<byte> TransportHeaders { get; internal init; }
 
     /// <summary>Cached subject.</summary>
     public string? Subject { get; internal init; }

@@ -37,6 +37,23 @@ public class ProfileTests : IDisposable
     }
 
     [Fact]
+    public void PartialInventoryRetainsGlobalOwnershipChecks()
+    {
+        using (var db = Create())
+            Execute(db, """
+                INSERT INTO Mail VALUES (43,2,22,NULL,'other@test',1),
+                    (44,1,11,'Messages/44.olk15Message','cached@test',0),
+                    (45,1,11,'Messages/45.olk15Message','absent@test',0);
+                INSERT INTO Mail_OwnedBlocks VALUES (43,x'02',0x41747463);
+                """);
+        var selected = ProfileCatalog.ReadAvailable(Catalog, 1, new HashSet<string> { "Messages/44.olk15Message" }).ToList();
+        Assert.Equal(new long[] { 42, 44 }, selected.Select(r => r.RecordId));
+        Assert.True(selected[0].Ambiguous);
+        Assert.False(selected[1].Ambiguous);
+        Assert.Equal(3, ProfileCatalog.Read(Catalog, 1).Count());
+    }
+
+    [Fact]
     public void IsolatesOwnersAndDetectsCycles()
     {
         using (var db = Create())
@@ -122,9 +139,271 @@ public class ProfileTests : IDisposable
     private void Files(string body = Body, string attachment = Attachment)
     {
         Save("Messages/42.olk15Message", null,
-            [1,0,0,0, 20,0,0,0, 7,0,0,0, 33,0,0,13, 7,0,0,0, 1,0,0,0, 1,0,1]);
+            [1, 0, 0, 0, 20, 0, 0, 0, 7, 0, 0, 0, 33, 0, 0, 13, 7, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1]);
         Save("Message Sources/42.olk15MsgSource", "crSM", System.Text.Encoding.ASCII.GetBytes(Headers + body));
         Save("Message Attachments/42.olk15MsgAttachment", "cttA", System.Text.Encoding.ASCII.GetBytes(attachment));
+    }
+
+    private ProfileRecord CacheOnly(string extra = "", string html = "<html>Тест</html>", bool file = false,
+        string? calendar = null, bool catalogOnly = false, string mime = "text/html")
+    {
+        Files();
+        using (var db = Create())
+        {
+            Execute(db, """
+                ALTER TABLE Mail ADD COLUMN Message_TimeSent INTEGER DEFAULT 1546300800;
+                ALTER TABLE Mail ADD COLUMN Message_PartiallyDownloaded INTEGER DEFAULT 0;
+                DELETE FROM Mail_OwnedBlocks WHERE BlockID=x'01';
+                """);
+            if (!file) Execute(db, "DELETE FROM Mail_OwnedBlocks; UPDATE Mail SET Message_HasAttachment=0");
+            else foreach (string t in new[] { "Blocks", "Mail_OwnedBlocks" })
+                Execute(db, $"UPDATE {t} SET BlockID=x'0300000000000000000000000000000000000000' WHERE BlockID=x'02'");
+        }
+        var fields = new List<(int Key, byte[] Value)>
+        {
+            (0x1e000002,"id@test"u8.ToArray()),
+            (0x1f00001e,System.Text.Encoding.Unicode.GetBytes(html)),
+            (0x1e000004,System.Text.Encoding.ASCII.GetBytes((Headers+"Subject: Test\r\nContent-Type: "+mime+"\r\n"+extra).ReplaceLineEndings("\r")))
+        };
+        if (catalogOnly)
+        {
+            fields.RemoveAll(x => x.Key == 0x1e000004);
+            fields.Add((0x1f000001, System.Text.Encoding.Unicode.GetBytes("Test")));
+            using var db = new SqliteConnection($"Data Source={Catalog};Pooling=False");
+            db.Open();
+            Execute(db, """
+                ALTER TABLE Mail ADD COLUMN Message_SenderAddressList TEXT DEFAULT 'from@example.org';
+                ALTER TABLE Mail ADD COLUMN Message_ToRecipientAddressList TEXT DEFAULT 'one@example.org; two@example.org';
+                ALTER TABLE Mail ADD COLUMN Message_CCRecipientAddressList TEXT DEFAULT 'copy@example.org';
+                ALTER TABLE Mail ADD COLUMN Message_Hidden INTEGER DEFAULT 0;
+                ALTER TABLE Mail ADD COLUMN Message_IsOutgoingMessage INTEGER DEFAULT 0;
+                ALTER TABLE Mail ADD COLUMN Message_Size INTEGER DEFAULT 100;
+                """);
+            if (calendar != null)
+            {
+                Execute(db, "INSERT INTO Mail_OwnedBlocks VALUES (42,x'01',0x4D537263)");
+                File.Delete(Path.Combine(root.FullName, "Message Sources/42.olk15MsgSource"));
+            }
+        }
+        if (calendar != null) fields.Add((0x1e000023, System.Text.Encoding.UTF8.GetBytes(calendar)));
+        if (file) fields.Add((0x0d000021, [1, 0, 0, 0, 1, 0, 1]));
+        using var buffer = new MemoryStream();
+        using var writer = new BinaryWriter(buffer);
+        writer.Write(fields.Count);
+        writer.Write(12 + 8 * fields.Count);
+        writer.Write(fields.Sum(f => f.Value.Length));
+        foreach (var f in fields) { writer.Write(f.Key); writer.Write(f.Value.Length); }
+        foreach (var f in fields) writer.Write(f.Value);
+        Save("Messages/42.olk15Message", null, buffer.ToArray());
+        return Assert.Single(ProfileCatalog.Read(Catalog, 1));
+    }
+
+    private const string Ics = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:1@test\r\nSUMMARY:Встреча\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    private ProfileRecord WithCatalogMetadata() =>
+        Assert.Single(ProfileCatalog.ReadForCache(Catalog, 1, new HashSet<string> { "Messages/42.olk15Message" }));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CatalogEnvelopeIsOptInAndPreservesCalendar(bool calendar)
+    {
+        var original = CacheOnly(catalogOnly: true, calendar: calendar ? Ics : null);
+        Assert.True(ProfileRecovery.ReadCachedHtml(root.FullName, original).Mime.IsEmpty);
+        var record = WithCatalogMetadata();
+        var result = ProfileRecovery.ReadCachedHtml(root.FullName, record);
+        Assert.Equal(RecoveryIssue.None, result.Issue);
+        Assert.Equal(result.OutputSha256, ProfileRecovery.ReadCachedHtml(root.FullName, record).OutputSha256);
+        using var mail = MimeKit.MimeMessage.Load(new MemoryStream(result.Mime.ToArray()));
+        Assert.Equal("catalog", mail.Headers["X-Olk15-Envelope"]);
+        Assert.Equal("11", mail.Headers["X-Olk15-Folder-Id"]);
+        Assert.Equal(2, mail.To.Count);
+        Assert.Single(mail.Cc);
+        Assert.Equal("id@test", mail.MessageId);
+        Assert.Equal(1546300800, mail.Date.ToUnixTimeSeconds());
+        if (!calendar) { Assert.Empty(mail.Attachments); return; }
+        var part = Assert.IsType<MimeKit.MimePart>(Assert.Single(mail.Attachments));
+        Assert.Equal("event.ics", part.FileName);
+        using var content = new MemoryStream();
+        part.Content!.DecodeTo(content);
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(Ics), content.ToArray());
+        Save("Message Sources/42.olk15MsgSource", "crSM", "exists"u8.ToArray());
+        Assert.Equal(RecoveryIssue.Ambiguous, ProfileRecovery.ReadCachedHtml(root.FullName, record).Issue);
+    }
+
+    [Theory]
+    [InlineData("ATTACH:cid:file", RecoveryIssue.MissingPart)]
+    [InlineData("ATTA\r\n CH;FMTTYPE=text/plain:cid:file", RecoveryIssue.MissingPart)]
+    [InlineData("BEGIN:VEVENT", RecoveryIssue.InvalidData)]
+    [InlineData("UID:duplicate@test", RecoveryIssue.InvalidData)]
+    [InlineData("BEGIN:VALARM", RecoveryIssue.InvalidData)]
+    public void CalendarRejectsUnresolvedPayloads(string line, RecoveryIssue issue)
+    {
+        CacheOnly(catalogOnly: true, calendar: Ics.Replace("END:VEVENT", line + "\r\nEND:VEVENT"));
+        Assert.Equal(issue, ProfileRecovery.ReadCachedHtml(root.FullName, WithCatalogMetadata()).Issue);
+    }
+
+    [Theory]
+    [InlineData("UID:1@test", "")]
+    [InlineData("UID:1@test", "UID: ")]
+    [InlineData("BEGIN:VEVENT\r\nUID:1@test", "UID:1@test\r\nBEGIN:VEVENT")]
+    public void CalendarRequiresEventUid(string original, string replacement)
+    {
+        CacheOnly(catalogOnly: true, calendar: Ics.Replace(original, replacement));
+        Assert.Equal(RecoveryIssue.InvalidData, ProfileRecovery.ReadCachedHtml(root.FullName, WithCatalogMetadata()).Issue);
+    }
+
+    [Theory]
+    [InlineData("Message_Hidden=1")]
+    [InlineData("Message_IsOutgoingMessage=1")]
+    [InlineData("Message_ToRecipientAddressList='one@test'||char(13)||'Bcc: other@test'")]
+    public void CatalogEnvelopeRejectsUnsafeRows(string update)
+    {
+        CacheOnly(catalogOnly: true);
+        using (var db = new SqliteConnection($"Data Source={Catalog};Pooling=False"))
+        {
+            db.Open();
+            Execute(db, "UPDATE Mail SET " + update);
+        }
+        Assert.True(ProfileRecovery.ReadCachedHtml(root.FullName, WithCatalogMetadata()).Mime.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData("multipart/related")]
+    [InlineData("application/ms-tnef")]
+    [InlineData("application/vnd.ms-tnef")]
+    public void ProjectsOnlyCachedHtmlForSupportedWrappers(string mime)
+    {
+        var result = ProfileRecovery.ReadCachedHtml(root.FullName, CacheOnly(mime: mime));
+        Assert.Equal(RecoveryIssue.None, result.Issue);
+        using var mail = MimeKit.MimeMessage.Load(new MemoryStream(result.Mime.ToArray()));
+        Assert.Equal("text/html", mail.Body!.ContentType.MimeType);
+        Assert.Equal("cached-html", mail.Headers["X-Olk15-Recovery"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CacheProjectionIsExplicitDeterministicAndLabelled(bool file)
+    {
+        var record = CacheOnly("Bcc: secret@test\r\n", file: file);
+        var result = ProfileRecovery.ReadCachedHtml(root.FullName, record);
+        Assert.Equal(RecoveryIssue.None, result.Issue);
+        Assert.True(result.Reconstructed);
+        Assert.Equal(result.OutputSha256, ProfileRecovery.ReadCachedHtml(root.FullName, record).OutputSha256);
+        Assert.True(ProfileRecovery.ReadOffline(root.FullName, record).Mime.IsEmpty);
+        using var mail = MimeKit.MimeMessage.Load(new MemoryStream(result.Mime.ToArray()));
+        Assert.Equal("cached-html", mail.Headers["X-Olk15-Recovery"]);
+        Assert.Equal("id@test", mail.MessageId);
+        Assert.Equal("<html>Тест</html>", mail.HtmlBody);
+        Assert.Empty(mail.Bcc);
+        if (!file) { Assert.Empty(mail.Attachments); return; }
+        using var decoded = new MemoryStream();
+        Assert.IsType<MimeKit.MimePart>(Assert.Single(mail.Attachments)).Content!.DecodeTo(decoded);
+        Assert.Equal("abc"u8.ToArray(), decoded.ToArray());
+    }
+
+    [Theory]
+    [InlineData("DKIM-Signature: v=1\r\n", RecoveryIssue.ProtectedContent)]
+    [InlineData("Message-ID: <another@test>\r\n", RecoveryIssue.Ambiguous)]
+    [InlineData("\r\nInjected", RecoveryIssue.InvalidData)]
+    [InlineData("Cc: a@test\r\nCc: b@test\r\n", RecoveryIssue.Ambiguous)]
+    [InlineData("Reply-To: a@test\r\nReply-To: b@test\r\n", RecoveryIssue.Ambiguous)]
+    public void CacheRejectsUntrustedHeaders(string extra, RecoveryIssue issue)
+    {
+        var result = ProfileRecovery.ReadCachedHtml(root.FullName, CacheOnly(extra));
+        Assert.Equal(issue, result.Issue);
+        Assert.True(result.Mime.IsEmpty);
+    }
+
+    [Fact]
+    public void CacheRejectsMissingContent()
+    {
+        var record = CacheOnly(html: "<html><img src='cid:missing'></html>");
+        Assert.Equal(RecoveryIssue.MissingPart, ProfileRecovery.ReadCachedHtml(root.FullName, record).Issue);
+    }
+
+    [Theory]
+    [InlineData("Message_PartiallyDownloaded=1", RecoveryIssue.UnknownExpectation)]
+    [InlineData("Message_TimeSent=0", RecoveryIssue.IdentityMismatch)]
+    [InlineData("Message_MessageID='different@test'", RecoveryIssue.IdentityMismatch)]
+    [InlineData("Message_HasAttachment=1", RecoveryIssue.MissingPart)]
+    public void CacheRequiresCatalogEvidence(string update, RecoveryIssue expected)
+    {
+        CacheOnly();
+        using (var db = new SqliteConnection($"Data Source={Catalog};Pooling=False"))
+        {
+            db.Open();
+            Execute(db, "UPDATE Mail SET " + update);
+        }
+        var record = Assert.Single(ProfileCatalog.Read(Catalog, 1));
+        var result = ProfileRecovery.ReadCachedHtml(root.FullName, record);
+        Assert.Equal(expected, result.Issue);
+        Assert.True(result.Mime.IsEmpty);
+    }
+
+    [Fact]
+    public void RelocatedAttachmentRequiresUniqueBlockAndRevalidatesOnRead()
+    {
+        var record = CacheOnly(file: true);
+        string folder = Path.Combine(root.FullName, "Message Attachments");
+        string moved = Path.Combine(folder, "renamed.olk15MsgAttachment");
+        File.Move(Path.Combine(folder, "42.olk15MsgAttachment"), moved);
+        var index = AttachmentIndex.ReadOffline(root.FullName);
+        Assert.Equal(1, index.UniqueBlocks);
+        Assert.Equal(RecoveryIssue.None, ProfileRecovery.ReadCachedHtmlWithIndex(root.FullName, record, index).Issue);
+        File.Copy(moved, Path.Combine(folder, "other.olk15MsgAttachment"));
+        var duplicate = AttachmentIndex.ReadOffline(root.FullName);
+        Assert.Equal(1, duplicate.AmbiguousBlocks);
+        Assert.Equal(RecoveryIssue.MissingFile, ProfileRecovery.ReadCachedHtmlWithIndex(root.FullName, record, duplicate).Issue);
+        using (var stream = File.OpenWrite(moved)) { stream.Position = 16; stream.WriteByte(9); }
+        Assert.Equal(RecoveryIssue.IdentityMismatch, ProfileRecovery.ReadCachedHtmlWithIndex(root.FullName, record, index).Issue);
+    }
+
+    [Fact]
+    public void CacheRejectsMissingLinkedFile()
+    {
+        var record = CacheOnly(file: true);
+        File.Delete(Path.Combine(root.FullName, "Message Attachments/42.olk15MsgAttachment"));
+        Assert.Equal(RecoveryIssue.MissingFile, ProfileRecovery.ReadCachedHtml(root.FullName, record).Issue);
+    }
+
+    [Theory]
+    [InlineData("01", Olk15Kind.MessageSource)]
+    [InlineData("02", Olk15Kind.Attachment)]
+    public void RejectsSubstitutedClassicBlocks(string key, Olk15Kind kind)
+    {
+        Files();
+        using (var db = Create())
+            foreach (var table in new[] { "Blocks", "Mail_OwnedBlocks" })
+                Execute(db, $"UPDATE {table} SET BlockID=x'0300000000000000000000000000000000000001' WHERE BlockID=x'{key}'");
+        var record = Assert.Single(ProfileCatalog.Read(Catalog, 1));
+        var evidence = ProfileRecovery.InspectFiles(root.FullName, record).Single(x => x.Kind == kind);
+        Assert.Equal(RecoveryIssue.IdentityMismatch, evidence.Issue);
+        Assert.Null(evidence.Sha256);
+        Assert.Equal(RecoveryIssue.IdentityMismatch, ProfileRecovery.ReadOffline(root.FullName, record, true).Issue);
+    }
+
+    [Fact]
+    public void ReadsMatchingClassicBlockIdFromHeader()
+    {
+        const string block = "03000000000102030405060708090A0B0C0D0E0F";
+        Files();
+        using (var db = Create())
+            foreach (var table in new[] { "Blocks", "Mail_OwnedBlocks" })
+                Execute(db, $"UPDATE {table} SET BlockID=x'{block}' WHERE BlockID=x'01'");
+        var path = Path.Combine(root.FullName, "Message Sources/42.olk15MsgSource");
+        using (var stream = File.OpenWrite(path))
+        {
+            stream.Position = 12;
+            stream.Write(Convert.FromHexString(block));
+        }
+        using (var stream = File.OpenRead(path))
+            Assert.Equal(block, Olk15Item.Read(stream).BlockId);
+        var record = Assert.Single(ProfileCatalog.Read(Catalog, 1));
+        Assert.All(ProfileRecovery.InspectFiles(root.FullName, record),
+            file => Assert.Equal(RecoveryIssue.None, file.Issue));
+        Assert.Equal(RecoveryIssue.None, ProfileRecovery.ReadOffline(root.FullName, record, true).Issue);
     }
 
     [Fact]
@@ -163,7 +442,7 @@ public class ProfileTests : IDisposable
             Execute(db, "DELETE FROM Mail_OwnedBlocks WHERE BlockID=x'02'; UPDATE Mail SET Message_HasAttachment=0");
         Files();
         Save("Messages/42.olk15Message", null,
-            [1,0,0,0, 20,0,0,0, 4,0,0,0, 33,0,0,13, 4,0,0,0, 0,0,0,0]);
+            [1, 0, 0, 0, 20, 0, 0, 0, 4, 0, 0, 0, 33, 0, 0, 13, 4, 0, 0, 0, 0, 0, 0, 0]);
         var record = Assert.Single(ProfileCatalog.Read(Catalog, 1));
         var result = ProfileRecovery.ReadOffline(root.FullName, record);
         Assert.Equal(0, result.ExpectedParts);
@@ -216,11 +495,11 @@ public class ProfileTests : IDisposable
     }
 
     [Theory]
-    [InlineData("UPDATE Blocks SET PathToDataFile='Message%20Attachments/%2e%2e/a.olk15MsgAttachment' WHERE BlockID=x'02'",RecoveryIssue.UnsafePath)]
-    [InlineData("DELETE FROM Mail_OwnedBlocks WHERE BlockID=x'02'",RecoveryIssue.MissingPart)]
-    [InlineData("DELETE FROM Mail_OwnedBlocks WHERE BlockID=x'01'",RecoveryIssue.NoSource)]
-    [InlineData("UPDATE Mail SET Message_MessageID='wrong@test'",RecoveryIssue.IdentityMismatch)]
-    [InlineData("UPDATE Mail SET PathToDataFile='Messages/missing.olk15Message'",RecoveryIssue.MissingFile)]
+    [InlineData("UPDATE Blocks SET PathToDataFile='Message%20Attachments/%2e%2e/a.olk15MsgAttachment' WHERE BlockID=x'02'", RecoveryIssue.UnsafePath)]
+    [InlineData("DELETE FROM Mail_OwnedBlocks WHERE BlockID=x'02'", RecoveryIssue.MissingPart)]
+    [InlineData("DELETE FROM Mail_OwnedBlocks WHERE BlockID=x'01'", RecoveryIssue.NoSource)]
+    [InlineData("UPDATE Mail SET Message_MessageID='wrong@test'", RecoveryIssue.IdentityMismatch)]
+    [InlineData("UPDATE Mail SET PathToDataFile='Messages/missing.olk15Message'", RecoveryIssue.MissingFile)]
     public void WithholdsUnsafeOutput(string sql, RecoveryIssue expected)
     {
         using (var db = Create()) Execute(db, sql);
@@ -249,7 +528,7 @@ public class ProfileTests : IDisposable
         Files(attachment: Attachment.Replace("YWJj", "YW??"));
         Assert.Equal(RecoveryIssue.InvalidData, ProfileRecovery.ReadOffline(root.FullName, record, true).Issue);
         Files();
-        Save("Messages/42.olk15Message", null, [0,0,0,0,12,0,0,0,0,0,0,0]);
+        Save("Messages/42.olk15Message", null, [0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0]);
         Assert.Equal(RecoveryIssue.UnknownExpectation, ProfileRecovery.ReadOffline(root.FullName, record, true).Issue);
     }
 
