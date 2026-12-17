@@ -10,3 +10,4 @@ artifacts/
 *.eml
 *.zip
 *.nupkg
+docs/ProfileRecoveryPlan.md

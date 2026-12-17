@@ -76,11 +76,73 @@ foreach (var row in Olk15Catalog.Read("Data/Outlook.sqlite"))
 
 Validate paths and timestamp units. Avoid logging private fields.
 
+## Profile inventory and recovery (experimental)
+
+The source checkout includes a separate `src/Olk15.Profile` project. Reference that
+project to use the profile APIs. The published Reader 1.1.0 package contains the
+single-file and offline catalog APIs only.
+
+Use an explicit catalog path in a trusted, unchanging copy of the classic Data
+directory. Substitute an account ID from the probe for 1.
+
+```sh
+dotnet run --file tools/profile.cs -- probe /copy/Data/Outlook.sqlite
+dotnet run --file tools/profile.cs -- inventory /copy/Data/Outlook.sqlite 1
+dotnet run --file tools/profile.cs -- verify /copy/Data/Outlook.sqlite 1
+```
+
+The probe lists numeric account IDs and aggregate counts. Inventory resolves
+folder ID chains and counts owned blocks. Verify also checks individual files
+and attempts reconstruction in memory. It prints aggregate JSON and writes no
+messages. Exit 2 indicates partial results, 1 indicates an error and 130 means
+cancelled. A completed scan can have zero deliverable messages. File counts,
+message results and server mailbox coverage are separate concepts.
+
+```csharp
+using Olk15.Profile;
+
+foreach (var record in ProfileCatalog.Read(catalogPath, accountId))
+{
+    var result = ProfileRecovery.ReadOffline(dataRoot, record, allowReconstruction: true);
+    if (result.Issue != RecoveryIssue.None) continue;
+    Console.WriteLine(result.Reconstructed ? "Rebuilt" : "Stored MIME");
+    // Consume result.Mime before advancing. Keep revision and digest data private.
+}
+```
+
+Use the same static tree for the catalog and files. Only trusted ordinary files
+are supported. The offline path checks cannot protect against concurrent
+replacement. InspectFiles can parse linked files independently even if other
+files are missing. ReadOffline requires a matching cache record, a linked MIME
+source, Message-ID evidence and a known attachment count. It accepts simple
+text or HTML and flat mixed messages with named Base64 attachments. Opt-in
+reconstruction adds detached attachments to a single text or HTML body in
+block order and verifies their decoded hashes after serialization. Unknown
+placement, mixed embedded/detached sets, protected structures, cache-only mail
+and unsupported layouts are withheld. A successful result describes local
+evidence only. Limits are 32 MiB per file and 64 MiB combined input or output.
+
+### Experimental macOS catalog capture
+
+```sh
+dotnet run --file tools/profile.cs -- live-probe /path/to/Data/Outlook.sqlite
+```
+
+This explicit command invokes macOS sandbox-exec and sqlite3 in read-only mode
+with writes restricted to private staging. It performs an online backup, checks
+the private copy and discards it after reporting. Failure to start the sandbox
+stops capture. Allow space for a full catalog copy. A process crash can leave
+private temporary data. Only catalog capture has been exercised with a running
+SQLite writer. Keep external file reads offline. See the [recovery plan](docs/ProfileRecoveryPlan.md)
+for the remaining validation gates.
+
 ## Test
 
 ```sh
 dotnet run --file tools/reference.cs -- --check
 dotnet test -c Release
+# macOS only, include the protected concurrent-writer test
+OLK15_TEST_MAC_CAPTURE=1 dotnet test -c Release
 ```
 
 Omit `-- --check` to regenerate fixtures.

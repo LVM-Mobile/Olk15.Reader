@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added the experimental Olk15.Profile project and local inventory CLI.
+- Added protected macOS catalog capture and offline reconstruction for simple MIME messages with detached attachments.
+
 ## 1.1.0
 
 - Added cancellable `Olk15Item.ReadAsync` and detailed attachment replacement results.

@@ -9,17 +9,7 @@ public static class Olk15Catalog
     public static IEnumerable<MailRow> Read(string databasePath, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        string path = Path.GetFullPath(databasePath);
-        if (!File.Exists(path)) throw new FileNotFoundException("Missing Outlook catalog.", path);
-        if (File.Exists(path + "-wal") || File.Exists(path + "-journal"))
-            throw new InvalidDataException("Use a consistent, checkpointed offline snapshot.");
-
-        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = new Uri(path, UriKind.Absolute).AbsoluteUri + "?immutable=1",
-            Mode = SqliteOpenMode.ReadOnly,
-            Pooling = false
-        }.ToString());
+        using var db = CreateSnapshotConnection(databasePath);
         db.Open();
         using var query = db.CreateCommand();
         query.CommandText = """
@@ -46,5 +36,20 @@ public static class Olk15Catalog
             yield return new MailRow(ReadText(0), ReadText(1), ReadText(2), ReadText(3), ReadText(4),
                 rows.IsDBNull(5) ? null : rows.GetInt64(5), ReadText(6));
         }
+    }
+
+    internal static SqliteConnection CreateSnapshotConnection(string databasePath)
+    {
+        string path = Path.GetFullPath(databasePath);
+        if (!File.Exists(path)) throw new FileNotFoundException("Missing Outlook catalog.", path);
+        if (File.Exists(path + "-wal") || File.Exists(path + "-journal"))
+            throw new InvalidDataException("Use a consistent, checkpointed offline snapshot.");
+
+        return new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = new Uri(path, UriKind.Absolute).AbsoluteUri + "?immutable=1",
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString());
     }
 }
