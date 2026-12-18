@@ -49,6 +49,23 @@ public class ItemTests
     }
 
     [Fact]
+    public void DescriptorsPreserveFieldRolesAndMalformedPositions()
+    {
+        byte[] block = new byte[20];
+        block[0] = 3;
+        var valid = Record((0x1400012c, block), (0x1e00013e, "png"u8.ToArray()),
+            (0x1e00013f, "image/png"u8.ToArray()), (0x1f000134, Encoding.Unicode.GetBytes("фото.png")),
+            (0x1e000140, "photo@test"u8.ToArray()))[40..];
+        var invalid = Record((0x1400012c, block), (0x1400012c, block))[40..];
+        byte[] list = [2, 0, 0, 0, (byte)valid.Length, 0, (byte)invalid.Length, 0, .. valid, .. invalid];
+        var item = Read(Record((0x0d000021, list)));
+        Assert.Equal(2, item.AttachmentCount);
+        Assert.Equal(new AttachmentDescriptor(Convert.ToHexString(block), "png", "image/png", "фото.png", "photo@test"),
+            item.AttachmentDescriptors[0]);
+        Assert.Null(item.AttachmentDescriptors[1]);
+    }
+
+    [Fact]
     public void ReadsDirectoryAndPreservesBothAlternatives()
     {
         byte[] calendar = [.. "BEGIN:VCALENDAR\r\nSUMMARY:"u8, 0xff, .. "\r\nEND:VCALENDAR\r\n"u8];

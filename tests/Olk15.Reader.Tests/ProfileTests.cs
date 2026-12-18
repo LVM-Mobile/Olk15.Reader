@@ -316,6 +316,32 @@ public class ProfileTests : IDisposable
         Assert.True(result.Mime.IsEmpty);
     }
 
+    [Theory]
+    [InlineData("<!-- <img src='cid:missing'> -->", RecoveryIssue.None)]
+    [InlineData("cid:missing", RecoveryIssue.None)]
+    [InlineData("<img src='cid&#58;missing'>", RecoveryIssue.MissingPart)]
+    [InlineData("<a href='cid:missing'>PDF</a>", RecoveryIssue.MissingPart)]
+    [InlineData("<p style='background:url(cid:missing)'>x</p>", RecoveryIssue.MissingPart)]
+    [InlineData("<img srcset='cid:missing 1x'>", RecoveryIssue.MissingPart)]
+    public void CacheChecksResourceContexts(string markup, RecoveryIssue expected)
+    {
+        var record = CacheOnly(html: $"<html>{markup}</html>");
+        Assert.Equal(expected, ProfileRecovery.ReadCachedHtml(root.FullName, record).Issue);
+    }
+
+    [Fact]
+    public void UnnamedRelatedImageSurvivesRoundTrip()
+    {
+        var record = CacheOnly(html: "<html><img src='cid:picture%40test'></html>", file: true);
+        Save("Message Attachments/42.olk15MsgAttachment", "cttA",
+            "Content-Type: image/png\r\nContent-ID: <picture@test>\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj"u8.ToArray());
+        var result = ProfileRecovery.ReadCachedHtml(root.FullName, record);
+        Assert.Equal(RecoveryIssue.None, result.Issue);
+        using var mail = MimeKit.MimeMessage.Load(new MemoryStream(result.Mime.ToArray()));
+        var related = Assert.IsType<MimeKit.MultipartRelated>(mail.Body);
+        Assert.Equal("picture@test", related[1].ContentId);
+    }
+
     [Fact]
     public void CacheRejectsMissingContent()
     {

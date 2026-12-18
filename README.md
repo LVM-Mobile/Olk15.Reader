@@ -125,6 +125,14 @@ placement, mixed embedded/detached sets, protected structures, cache-only mail
 and unsupported layouts are withheld. A successful result describes local
 evidence only. Limits are 32 MiB per file and 64 MiB combined input or output.
 
+### Attachment evidence
+
+`Olk15Item.AttachmentDescriptors` exposes the nested block ID, file type,
+content type, Unicode filename and an unverified name or identifier. These
+are cache hints. Only catalog ownership and validated block headers can
+establish a file association. A null element preserves an unreadable entry.
+Lists over 4096 entries expose only their count.
+
 ### Recover a cached HTML representation
 
 For a trusted static tree, call `ProfileRecovery.ReadCachedHtml(root, record)`
@@ -132,7 +140,12 @@ separately. Check `Issue == RecoveryIssue.None` and `Reconstructed` before using
 `Mime`. The catalog must identify the record, folder, sent time and download
 state. The reader checks cached transport headers against the record, requires
 an HTML body, and checks linked attachment blocks, Base64 and decoded hashes.
-Missing CID targets and partial downloads are withheld. To include relocated
+AngleSharp parses HTML locally without fetching resources. The profile checks
+CID targets in common URL attributes, srcset and simple CSS url() references.
+It withholds unresolved targets, conflicting image types and partial downloads.
+HTML exceeding 4 Mi characters or 100,000 opening angle brackets is withheld.
+Content-Location links and complex CSS are outside this check. A successful
+check cannot establish that Outlook downloaded every part. To include relocated
 attachments, build `AttachmentIndex.ReadOffline(root)` and pass the result to
 `ReadCachedHtmlWithIndex`. Only missing files with a unique matching block ID
 in the same static tree are eligible. The reader rechecks the ID on each read.

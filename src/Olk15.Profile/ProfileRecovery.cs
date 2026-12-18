@@ -170,6 +170,7 @@ public static partial class ProfileRecovery
                 throw new Rejected(RecoveryIssue.ProtectedContent);
 
             var embedded = Inspect(message);
+            ValidateResources(message.Body!);
             result.EmbeddedParts = embedded.Count;
             if (cache.AttachmentCount is not int count) throw new Rejected(RecoveryIssue.UnknownExpectation);
             if (record.HasAttachments is bool flag && flag != (count > 0))
@@ -273,6 +274,7 @@ public static partial class ProfileRecovery
         output.Position = 0;
         using var check = MimeMessage.Load(output, token);
         var parts = Inspect(check);
+        ValidateResources(check.Body!);
         if (check.MessageId != message.MessageId || parts.Count != detached.Count ||
             ((TextPart)((Multipart)check.Body!)[0]).Text.ReplaceLineEndings() != original.ReplaceLineEndings())
             throw new Rejected(RecoveryIssue.InvalidData);

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.7.1" />
     <ProjectReference Include="../Olk15.Reader/Olk15.Reader.csproj" />
   </ItemGroup>
 </Project>
