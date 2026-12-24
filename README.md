@@ -97,6 +97,17 @@ and attempts reconstruction in memory. It prints aggregate JSON and writes no
 messages. Exit 2 indicates partial results, 1 indicates an error and 130 means
 cancelled. A completed scan can have zero deliverable messages. File counts,
 message results and server mailbox coverage are separate concepts.
+The `partFailures` counts in verify output break down the first failed part
+check per message. For example, `DeclaredLarger` means the MIME size estimate
+exceeded the decoded bytes. These counts overlap `results`. A mismatch alone
+cannot establish truncation. The library exposes the label as
+`RecoveryResult.FailureDetail` and keeps the existing `Issue` value.
+
+The `unsupported` map groups final `UnsupportedStructure` results by the
+first failed check. For example, `Detached/MissingFilename` identifies an
+unnamed detached attachment. The label is available as
+`RecoveryResult.StructureReason`. File-only observations stay in `files`.
+These labels do not change the acceptance rules or exit status.
 
 ```csharp
 using Olk15.Profile;

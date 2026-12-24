@@ -28,7 +28,7 @@ try
         summary.Accounts.SingleOrDefault(a => a.AccountId == account) is not { } selected)
         throw new ArgumentException("Select an existing account.");
     long rows = 0, sources = 0, detached = 0, unresolved = 0;
-    Dictionary<string, long> results = [], files = [];
+    Dictionary<string, long> results = [], files = [], partFailures = [], unsupported = [];
     foreach (var record in ProfileCatalog.Read(catalog, account, token))
     {
         rows++;
@@ -45,12 +45,19 @@ try
             }
         }
         var result = ProfileRecovery.ReadOffline(Path.GetDirectoryName(catalog)!, record, true, token: token);
+        if (result.FailureDetail is { } detail)
+            partFailures[detail] = partFailures.GetValueOrDefault(detail) + 1;
+        if (result.Issue == RecoveryIssue.UnsupportedStructure)
+        {
+            string reason = result.StructureReason ?? "Unclassified";
+            unsupported[reason] = unsupported.GetValueOrDefault(reason) + 1;
+        }
         string key = result.Issue != RecoveryIssue.None ? result.Issue.ToString() :
             result.Reconstructed ? "Reconstructed" : "Stored";
         results[key] = results.GetValueOrDefault(key) + 1;
     }
     bool complete = rows == selected.Messages;
-    Console.WriteLine(JsonSerializer.Serialize(new { rows, sources, detached, unresolved, scanComplete = complete, files, results }));
+    Console.WriteLine(JsonSerializer.Serialize(new { rows, sources, detached, unresolved, scanComplete = complete, files, results, partFailures, unsupported }));
     return complete && unresolved == 0 && (args[0] != "verify" ||
         results.GetValueOrDefault("Stored") + results.GetValueOrDefault("Reconstructed") == rows) ? 0 : 2;
 }

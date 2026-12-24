@@ -329,6 +329,69 @@ public class ProfileTests : IDisposable
         Assert.Equal(expected, ProfileRecovery.ReadCachedHtml(root.FullName, record).Issue);
     }
 
+    private static void AssertUnsupported(RecoveryResult result, string reason)
+    {
+        Assert.Equal(RecoveryIssue.UnsupportedStructure, result.Issue);
+        Assert.Equal(reason, result.StructureReason);
+        Assert.Null(result.FailureDetail);
+        Assert.Null(result.OutputSha256);
+        Assert.True(result.Mime.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData("<img src='cid:'><img src='cid:%01'>", "EmptyCid")]
+    [InlineData("<img src='cid:%01'>", "CidControl")]
+    public void CacheKeepsFirstHtmlRejection(string html, string reason)
+    {
+        var record = CacheOnly(html: $"<html>{html}</html>");
+        AssertUnsupported(ProfileRecovery.ReadCachedHtml(root.FullName, record), "Cache/Html/" + reason);
+    }
+
+    [Theory]
+    [InlineData("HtmlLengthLimit")]
+    [InlineData("HtmlMarkupLimit")]
+    [InlineData("CidLengthLimit")]
+    [InlineData("CidCountLimit")]
+    public void CacheResourceLimits(string reason)
+    {
+        string markup = reason switch
+        {
+            "HtmlLengthLimit" => new string('a', 4 * 1024 * 1024),
+            "HtmlMarkupLimit" => new string('<', 100001),
+            "CidLengthLimit" => $"<img src='cid:{new string('a', 1025)}'>",
+            _ => string.Concat(Enumerable.Range(0, 4097).Select(i => $"<img src='cid:{i}'>"))
+        };
+        var record = CacheOnly(html: $"<html>{markup}</html>");
+        AssertUnsupported(ProfileRecovery.ReadCachedHtml(root.FullName, record), "Cache/Html/" + reason);
+    }
+
+    [Theory]
+    [InlineData("attachment; filename=test.bin", "inline", "MissingDisposition")]
+    [InlineData("filename=test.bin; ", "", "MissingFilename")]
+    [InlineData("size=3", "size=3\r\nContent-ID: <image@test>", "AttachmentCid")]
+    [InlineData("base64", "quoted-printable", "Encoding/QuotedPrintable")]
+    [InlineData("base64", "8bit", "Encoding/Other")]
+    public void DetachedStructureReasons(string from, string to, string reason)
+    {
+        using (var db = Create()) { }
+        Files(attachment: Attachment.Replace(from, to));
+        var record = Assert.Single(ProfileCatalog.Read(Catalog, 1));
+        AssertUnsupported(ProfileRecovery.ReadOffline(root.FullName, record, true), "Detached/" + reason);
+    }
+
+    [Theory]
+    [InlineData("Content-Type: text/calendar\r\n\r\nHello", "BodyMediaType")]
+    [InlineData("Content-Type: text/plain\r\nContent-Disposition: attachment\r\n\r\nHello", "BodyIsAttachment")]
+    [InlineData("Content-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nHello", "BodyEncoding/QuotedPrintable")]
+    [InlineData("Content-Type: multipart/alternative; boundary=z\r\n\r\n--z\r\n" + Body + "\r\n--z--\r\n", "BodyMultipart")]
+    public void StrictBodyStructureReasons(string body, string reason)
+    {
+        using (var db = Create()) { }
+        Files(body);
+        var record = Assert.Single(ProfileCatalog.Read(Catalog, 1));
+        AssertUnsupported(ProfileRecovery.ReadOffline(root.FullName, record, true), "Strict/" + reason);
+    }
+
     [Fact]
     public void UnnamedRelatedImageSurvivesRoundTrip()
     {
@@ -533,6 +596,20 @@ public class ProfileTests : IDisposable
         var record = Assert.Single(ProfileCatalog.Read(Catalog, 1));
         var result = ProfileRecovery.ReadOffline(root.FullName, record, true);
         Assert.Equal(expected, result.Issue);
+        Assert.True(result.Mime.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData("size=4", "DeclaredLarger")]
+    [InlineData("size=2", "DeclaredSmaller")]
+    public void DiagnosesSizeWithoutAcceptingDetachedData(string size, string reason)
+    {
+        using (var db = Create()) { }
+        Files(attachment: Attachment.Replace("size=3", size));
+        var record = Assert.Single(ProfileCatalog.Read(Catalog, 1));
+        var result = ProfileRecovery.ReadOffline(root.FullName, record, true);
+        Assert.Equal(RecoveryIssue.InvalidData, result.Issue);
+        Assert.Equal(reason, result.FailureDetail);
         Assert.True(result.Mime.IsEmpty);
     }
 
