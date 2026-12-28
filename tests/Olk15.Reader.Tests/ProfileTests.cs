@@ -380,6 +380,7 @@ public class ProfileTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Content-Type: message/rfc822\r\n\r\nSubject: nested\r\n\r\nHello", "BodyNestedMessage")]
     [InlineData("Content-Type: text/calendar\r\n\r\nHello", "BodyMediaType")]
     [InlineData("Content-Type: text/plain\r\nContent-Disposition: attachment\r\n\r\nHello", "BodyIsAttachment")]
     [InlineData("Content-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nHello", "BodyEncoding/QuotedPrintable")]
