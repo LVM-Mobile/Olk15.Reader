@@ -418,6 +418,32 @@ public class ProfileTests : IDisposable
         Assert.Equal(RecoveryIssue.MissingPart, ProfileRecovery.ReadCachedHtml(root.FullName, record).Issue);
     }
 
+    [Theory]
+    [InlineData("photo.png", "")]
+    [InlineData("photo.png@test", "")]
+    [InlineData("picture@test", "Content-Location: cid:picture@test\r\n")]
+    [InlineData("picture@test", "X-Attachment-Id: picture@test\r\n")]
+    [InlineData("picture%2540test", "Content-ID: <picture@test>\r\n")]
+    [InlineData("picture%40test", "Content-ID: <picture@test>\r\n", RecoveryIssue.None)]
+    public void CacheRequiresContentIdEvenForOneLinkedImage(string reference, string headers,
+        RecoveryIssue expected = RecoveryIssue.MissingPart)
+    {
+        var record = CacheOnly(html: $"<html><img src='cid&#58;{reference}'></html>", file: true);
+        Save("Message Attachments/42.olk15MsgAttachment", "cttA", System.Text.Encoding.ASCII.GetBytes(
+            "Content-Type: image/png\r\n" + headers +
+            "Content-Disposition: attachment; filename=photo.png; size=3\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj"));
+        var result = ProfileRecovery.ReadCachedHtml(root.FullName, record);
+        Assert.Equal(expected, result.Issue);
+        if (expected == RecoveryIssue.None)
+        {
+            Assert.False(result.Mime.IsEmpty);
+            return;
+        }
+        Assert.Equal("InlineReference", result.FailureDetail);
+        Assert.True(result.Mime.IsEmpty);
+        Assert.Null(result.OutputSha256);
+    }
+
     [Fact]
     public void ReferencedAttachmentWithoutRelatedGroupStaysMixed()
     {
@@ -653,6 +679,43 @@ public class ProfileTests : IDisposable
         var result = ProfileRecovery.ReadOffline(root.FullName, record, true);
         Assert.Equal(expected, result.Issue);
         Assert.True(result.Mime.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData("YWJjZGVm", "size=512", "DeclaredLarger", "NeedsIndependentEvidence")]
+    [InlineData("YWJj", "size=6", "DeclaredLarger", "NeedsIndependentEvidence")]
+    [InlineData("YWJj", "size=2", "DeclaredSmaller", "OutsideScope")]
+    [InlineData("YWJj", "size=6; size=6", "DeclaredLarger", "OutsideScope")]
+    public void NativeSizeAuditCannotCertifyCompleteness(string encoded, string size, string reason, string shadow)
+    {
+        // Removing the final quartet from "abcdef" leaves valid Base64 for "abc".
+        var part = Attachment.Replace("size=3", size).Replace("YWJj", encoded);
+        Files("Content-Type: multipart/mixed; boundary=z\r\n\r\n--z\r\n" + Body +
+            "\r\n--z\r\n" + part + "\r\n--z--\r\n");
+        var record = new ProfileRecord(42, 1, 11, "Messages/42.olk15Message", "id@test", true, [10, 11])
+        {
+            PartiallyDownloaded = false, NativeSources = 1
+        };
+        record.Files.Add((Olk15Kind.MessageSource, "Message Sources/42.olk15MsgSource",
+            "0300000000000000000000000000000000000000"));
+        var report = new RecoveryInventory();
+        RecoveryResult Read(ResourceAudit? audit) => ProfileRecovery.Recover(root.FullName, record,
+            true, null, default, File.OpenRead, live: true, audit: audit);
+        var strict = Read(null);
+        var audited = Read(new ResourceAudit(report));
+        foreach (var result in new[] { strict, audited })
+        {
+            Assert.Equal(RecoveryIssue.MissingPart, result.Issue);
+            Assert.Equal(reason, result.FailureDetail);
+            Assert.True(result.Mime.IsEmpty);
+            Assert.Null(result.OutputSha256);
+        }
+        Assert.Equal(1L, Assert.Single(report.NativeSizeShadow).Value);
+        Assert.Equal(1L, report.NativeSizeShadow[shadow]);
+        if (shadow == "NeedsIndependentEvidence")
+            Assert.Equal(new KeyValuePair<string, long>("NoReferenceProvider", 1), Assert.Single(report.NativeSizeEvidence));
+        else
+            Assert.Empty(report.NativeSizeEvidence);
     }
 
     [Theory]

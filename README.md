@@ -157,6 +157,19 @@ are cache hints. Only catalog ownership and validated block headers can
 establish a file association. A null element preserves an unreadable entry.
 Lists over 4096 entries expose only their count.
 
+For native messages, `NativeSizeShadow/NeedsIndependentEvidence` counts
+messages whose decoded attachments are shorter than declared and which
+passed the other diagnostic checks. Removing a full Base64 quartet can leave
+valid encoding and intact MIME boundaries. The reader withholds the message.
+`NativeSizeEvidence/NoReferenceProvider` means no external comparison ran.
+
+To investigate, use a trusted export obtained independently of the affected
+Outlook profile. For every disputed part, establish a unique link to the same
+account, immutable message version and attachment. Compare the decoded byte
+length and SHA-256 with the complete original. A filename, Content-ID or
+Message-ID alone cannot establish that link. The inventory has no export
+importer and never publishes a message based on these diagnostics.
+
 ### Recover a cached HTML representation
 
 For a trusted static tree, call `ProfileRecovery.ReadCachedHtml(root, record)`
