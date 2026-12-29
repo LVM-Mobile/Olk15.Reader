@@ -53,9 +53,15 @@ public static partial class ProfileRecovery
             using var check = MimePayloadParser.Parse(MimePayloadParser.CreateParser(wire, wire));
             if (nestedTrial) ValidateNestedTree(check, wire.Span, record);
             ValidateResources(check.Body!);
-            if (check.MessageId != message.MessageId || check.Date != message.Date || check.Subject != message.Subject ||
-                !original.SequenceEqual(InspectNative(check.Body!, nestedTrial: nestedTrial)))
+            if (!SameHeaders(message, check))
                 throw new Rejected(RecoveryIssue.Changed);
+            var converted = InspectNative(check.Body!, nestedTrial: nestedTrial).ToArray();
+            if (!original.SequenceEqual(converted))
+            {
+                if (!result.Reconstructed || nestedTrial)
+                    throw new Rejected(RecoveryIssue.Changed);
+                wire = PreserveInlineText(message, original, converted);
+            }
         }
         result.EmbeddedParts = resources;
         result.OutputSha256 = Convert.ToHexString(SHA256.HashData(wire.Span));
@@ -64,6 +70,38 @@ public static partial class ProfileRecovery
     }
 
     private readonly record struct NativeLeaf(bool Resource, string Type, string? Name, string? Id, string Hash);
+
+    private static bool SameHeaders(MimeMessage original, MimeMessage check) =>
+        check.MessageId == original.MessageId && check.Date == original.Date && check.Subject == original.Subject;
+
+    // CR-only Outlook MIME is parsed with LF delimiters. Expanding those to CRLF
+    // can change decoded quoted-printable inline text. Encode just the affected
+    // resources from the original parser and prove the entire round trip again.
+    private static byte[] PreserveInlineText(MimeMessage message, NativeLeaf[] original, NativeLeaf[] converted)
+    {
+        var parts = message.BodyParts.ToArray();
+        if (parts.Length != original.Length || converted.Length != original.Length)
+            throw new Rejected(RecoveryIssue.Changed);
+        for (int i = 0; i < original.Length; i++)
+        {
+            if (original[i] == converted[i]) continue;
+            if (!original[i].Resource || original[i] with { Hash = converted[i].Hash } != converted[i] ||
+                parts[i] is not TextPart { ContentId: not null, IsAttachment: false, FileName: null,
+                    ContentTransferEncoding: ContentEncoding.QuotedPrintable } text)
+                throw new Rejected(RecoveryIssue.Changed);
+            text.ContentTransferEncoding = ContentEncoding.Base64;
+        }
+        using var output = new LimitedOutput();
+        var format = FormatOptions.Default.Clone();
+        format.NewLineFormat = NewLineFormat.Dos;
+        message.WriteTo(format, output);
+        var bytes = output.ToArray();
+        using var check = MimePayloadParser.Parse(MimePayloadParser.CreateParser(bytes, bytes));
+        ValidateResources(check.Body!);
+        if (!SameHeaders(message, check) || !original.SequenceEqual(InspectNative(check.Body!)))
+            throw new Rejected(RecoveryIssue.Changed);
+        return bytes;
+    }
 
     private static IEnumerable<NativeLeaf> InspectNative(MimeEntity entity, bool root = false,
         ResourceAudit? audit = null, bool nestedTrial = false)

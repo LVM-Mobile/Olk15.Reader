@@ -16,7 +16,7 @@ Build locally from the repository root.
 ```sh
 dotnet pack src/Olk15.Reader -c Release -o artifacts
 dotnet pack src/Olk15.Profile -c Release -o artifacts
-dotnet add path/to/App.csproj package Olk15.Reader --version 1.2.0-preview.4 --no-restore
+dotnet add path/to/App.csproj package Olk15.Reader --version 1.2.0-preview.5 --no-restore
 dotnet restore path/to/App.csproj --source ./artifacts --source https://api.nuget.org/v3/index.json
 ```
 
@@ -141,6 +141,13 @@ block order and verifies their decoded hashes after serialization. Unknown
 placement, mixed embedded/detached sets, protected structures, cache-only mail
 and unsupported layouts are withheld. A successful result describes local
 evidence only. Limits are 32 MiB per file and 64 MiB combined input or output.
+
+When live reconstruction converts CR-only native mail to CRLF, hard line
+breaks in quoted-printable text can change the decoded bytes. If the usual
+round trip fails only on inline text resources with Content-IDs, the reader
+tries Base64 for those parts. It checks the original resource hashes, text,
+message identity and inline references again before publication. This fallback
+does not apply to signed mail, named files or attachments.
 
 ### Attachment evidence
 

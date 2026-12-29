@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In 1.2.0-preview.5, recover CR-only native messages whose quoted-printable inline text changes during CRLF conversion. The reader re-encodes affected parts as Base64 and verifies the decoded content again.
+
 - In 1.2.0-preview.4, macOS capture keeps the one-minute limit on the live catalog and allows two additional minutes to validate the private copy.
 
 - Added guarded first reads after a macOS volume remount for pending native and cached mail in Olk15.Profile.
