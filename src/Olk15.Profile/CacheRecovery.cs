@@ -147,6 +147,25 @@ public static partial class ProfileRecovery
                     AddCalendar(mixed, cache.Calendar);
                     expected.Add(Convert.ToHexString(SHA256.HashData(cache.Calendar.Span)));
                 }
+                // A related HTML body cannot resolve CIDs in its mixed siblings.
+                // Outlook may mark an embedded image as an attachment. Keep its
+                // disposition and move only exact, unique image references into
+                // the existing related group, with their original payload hashes.
+                if (related != null)
+                {
+                    for (int i = 1; i < mixed.Count; i++)
+                    {
+                        if (mixed[i] is not MimePart { IsAttachment: true, ContentId: { } cid } part ||
+                            !references.IsImage(cid) ||
+                            !part.ContentType.MediaType.Equals("image", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        mixed.RemoveAt(i);
+                        related.Add(part);
+                        relatedHashes.Add(expected[i - 1]);
+                        expected.RemoveAt(i - 1);
+                        i--;
+                    }
+                }
                 if (related != null && mixed.Count == 1)
                 {
                     mixed.Remove(related);

@@ -16,7 +16,7 @@ Build locally from the repository root.
 ```sh
 dotnet pack src/Olk15.Reader -c Release -o artifacts
 dotnet pack src/Olk15.Profile -c Release -o artifacts
-dotnet add path/to/App.csproj package Olk15.Reader --version 1.2.0-preview.5 --no-restore
+dotnet add path/to/App.csproj package Olk15.Reader --version 1.2.0-preview.6 --no-restore
 dotnet restore path/to/App.csproj --source ./artifacts --source https://api.nuget.org/v3/index.json
 ```
 
@@ -166,6 +166,9 @@ state. The reader checks cached transport headers against the record, requires
 an HTML body, and checks linked attachment blocks, Base64 and decoded hashes.
 AngleSharp parses HTML locally without fetching resources. The profile checks
 CID targets in common URL attributes, srcset and simple CSS url() references.
+When HTML already has a multipart/related group, the reader includes named
+image attachments there if a unique Content-ID matches an image reference
+exactly. It preserves their attachment disposition, filename and decoded bytes.
 It withholds unresolved targets, conflicting image types and partial downloads.
 HTML exceeding 4 Mi characters or 100,000 opening angle brackets is withheld.
 Content-Location links and complex CSS are outside this check. A successful

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In 1.2.0-preview.6, keep cached image attachments with exact Content-ID references inside the HTML body’s existing multipart/related group.
+
 - In 1.2.0-preview.5, recover CR-only native messages whose quoted-printable inline text changes during CRLF conversion. The reader re-encodes affected parts as Base64 and verifies the decoded content again.
 
 - In 1.2.0-preview.4, macOS capture keeps the one-minute limit on the live catalog and allows two additional minutes to validate the private copy.

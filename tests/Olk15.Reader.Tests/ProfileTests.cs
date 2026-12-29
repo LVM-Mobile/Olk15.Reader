@@ -120,7 +120,7 @@ public class ProfileTests : IDisposable
     private const string Body = "Content-Type: text/plain\r\n\r\nHello";
     private const string Attachment = "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=test.bin; size=3\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj";
 
-    private void Save(string relative, string? tag, byte[] payload)
+    private void Save(string relative, string? tag, byte[] payload, byte blockSuffix = 0)
     {
         string path = Path.Combine(root.FullName, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -131,8 +131,8 @@ public class ProfileTests : IDisposable
         header[5] = 0x7f;
         header[8] = tag == null ? (byte)1 : (byte)2;
         header[12] = tag == null ? (byte)42 : (byte)3;
-        if (tag == null) header[16] = 3;
-        else System.Text.Encoding.ASCII.GetBytes(tag).CopyTo(header, 32);
+        header[16] = tag == null ? (byte)3 : blockSuffix;
+        if (tag != null) System.Text.Encoding.ASCII.GetBytes(tag).CopyTo(header, 32);
         File.WriteAllBytes(path, [.. header, .. payload]);
     }
 
@@ -145,7 +145,7 @@ public class ProfileTests : IDisposable
     }
 
     private ProfileRecord CacheOnly(string extra = "", string html = "<html>Тест</html>", bool file = false,
-        string? calendar = null, bool catalogOnly = false, string mime = "text/html")
+        string? calendar = null, bool catalogOnly = false, string mime = "text/html", bool secondFile = false)
     {
         Files();
         using (var db = Create())
@@ -158,6 +158,10 @@ public class ProfileTests : IDisposable
             if (!file) Execute(db, "DELETE FROM Mail_OwnedBlocks; UPDATE Mail SET Message_HasAttachment=0");
             else foreach (string t in new[] { "Blocks", "Mail_OwnedBlocks" })
                 Execute(db, $"UPDATE {t} SET BlockID=x'0300000000000000000000000000000000000000' WHERE BlockID=x'02'");
+            if (secondFile) Execute(db, """
+                INSERT INTO Blocks VALUES (x'0300000004000000000000000000000000000000',0x41747463,'Message Attachments/43.olk15MsgAttachment');
+                INSERT INTO Mail_OwnedBlocks VALUES (42,x'0300000004000000000000000000000000000000',0x41747463);
+                """);
         }
         var fields = new List<(int Key, byte[] Value)>
         {
@@ -186,7 +190,8 @@ public class ProfileTests : IDisposable
             }
         }
         if (calendar != null) fields.Add((0x1e000023, System.Text.Encoding.UTF8.GetBytes(calendar)));
-        if (file) fields.Add((0x0d000021, [1, 0, 0, 0, 1, 0, 1]));
+        if (secondFile) fields.Add((0x0d000021, [2, 0, 0, 0, 1, 0, 1, 0, 1, 2]));
+        else if (file) fields.Add((0x0d000021, [1, 0, 0, 0, 1, 0, 1]));
         using var buffer = new MemoryStream();
         using var writer = new BinaryWriter(buffer);
         writer.Write(fields.Count);
@@ -411,6 +416,56 @@ public class ProfileTests : IDisposable
     {
         var record = CacheOnly(html: "<html><img src='cid:missing'></html>");
         Assert.Equal(RecoveryIssue.MissingPart, ProfileRecovery.ReadCachedHtml(root.FullName, record).Issue);
+    }
+
+    [Fact]
+    public void ReferencedAttachmentWithoutRelatedGroupStaysMixed()
+    {
+        var record = CacheOnly(html: "<html><img src='cid:two@test'></html>", file: true);
+        Save("Message Attachments/42.olk15MsgAttachment", "cttA",
+            "Content-Type: image/png\r\nContent-ID: <two@test>\r\nContent-Disposition: attachment; filename=two.png\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj"u8.ToArray());
+        var result = ProfileRecovery.ReadCachedHtml(root.FullName, record);
+        Assert.Equal(RecoveryIssue.None, result.Issue);
+        using var mail = MimeKit.MimeMessage.Load(new MemoryStream(result.Mime.ToArray()));
+        var mixed = Assert.IsType<MimeKit.Multipart>(mail.Body);
+        Assert.True(mixed.ContentType.IsMimeType("multipart", "mixed"));
+        Assert.True(mixed[1].IsAttachment);
+    }
+
+    [Theory]
+    [InlineData("two@test", "image/png", false, RecoveryIssue.None)]
+    [InlineData("two@test", "image/png", true, RecoveryIssue.None)]
+    [InlineData("TWO@test", "image/png", false, RecoveryIssue.MissingPart)]
+    [InlineData("one@test", "image/png", false, RecoveryIssue.Ambiguous)]
+    [InlineData("two@test", "application/pdf", false, RecoveryIssue.MissingPart)]
+    [InlineData("two%40test", "image/png", false, RecoveryIssue.MissingPart)]
+    public void RelatedCacheRequiresExactImageBinding(string id, string type, bool reverse, RecoveryIssue expected)
+    {
+        var record = CacheOnly(html: "<html><img src='cid:one@test'><img src='cid:two%40test'></html>",
+            file: true, secondFile: true);
+        const string second = "Message Attachments/43.olk15MsgAttachment";
+        Save("Message Attachments/42.olk15MsgAttachment", "cttA",
+            "Content-Type: image/png\r\nContent-ID: <one@test>\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj"u8.ToArray());
+        Save(second, "cttA", System.Text.Encoding.ASCII.GetBytes(
+            $"Content-Type: {type}\r\nContent-ID: <{id}>\r\nContent-Disposition: attachment; filename=two.png; size=3\r\n" +
+            "Content-Transfer-Encoding: base64\r\n\r\nZGVm"), blockSuffix: 4);
+        if (reverse) record.Files.Reverse();
+        var result = ProfileRecovery.ReadCachedHtml(root.FullName, record);
+        Assert.Equal(expected, result.Issue);
+        if (expected != RecoveryIssue.None)
+        {
+            Assert.True(result.Mime.IsEmpty);
+            Assert.Null(result.OutputSha256);
+            return;
+        }
+        using var mail = MimeKit.MimeMessage.Load(new MemoryStream(result.Mime.ToArray()));
+        var related = Assert.IsType<MimeKit.MultipartRelated>(mail.Body);
+        var part = Assert.Single(related.OfType<MimeKit.MimePart>(), p => p.ContentId == "two@test");
+        Assert.True(part.IsAttachment);
+        Assert.Equal("two.png", part.FileName);
+        using var content = new StreamReader(part.Content!.Open());
+        Assert.Equal("def", content.ReadToEnd());
+        Assert.Equal(result.OutputSha256, ProfileRecovery.ReadCachedHtml(root.FullName, record).OutputSha256);
     }
 
     [Theory]
