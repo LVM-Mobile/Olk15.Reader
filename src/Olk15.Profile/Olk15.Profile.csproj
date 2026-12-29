@@ -1,5 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Description>Catalog discovery and message recovery for classic Outlook for Mac.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
   <ItemGroup>
+    <None Include="../../README.md;../../LICENSE" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="Olk15.Reader.Tests" />
     <PackageReference Include="AngleSharp" Version="1.7.1" />
     <ProjectReference Include="../Olk15.Reader/Olk15.Reader.csproj" />
   </ItemGroup>

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added guarded first reads after a macOS volume remount for pending native and cached mail in Olk15.Profile.
+
+- Consolidated classic Outlook attachment discovery, guarded macOS reads, catalog fingerprints, native and cached recovery, and inventory in Olk15.Profile.
+- Added matching preview packages for the reader and profile libraries. Nested-message trials remain diagnostic only.
+
 - Added the experimental Olk15.Profile project and local inventory CLI.
 - Added protected macOS catalog capture and offline reconstruction for simple MIME messages with detached attachments.
 

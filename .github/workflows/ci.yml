@@ -20,4 +20,7 @@ jobs:
       - run: dotnet restore -p:NuGetAuditMode=all -warnaserror
       - run: dotnet run --file tools/reference.cs -- --check
       - run: dotnet test -c Release --no-restore -warnaserror
+        env:
+          OLK15_TEST_MAC_CAPTURE: ${{ runner.os == 'macOS' && '1' || '0' }}
       - run: dotnet pack src/Olk15.Reader -c Release --no-build -o artifacts
+      - run: dotnet pack src/Olk15.Profile -c Release --no-build -o artifacts

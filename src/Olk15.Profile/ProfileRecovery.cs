@@ -36,6 +36,8 @@ public sealed class RecoveryResult
     public int? ExpectedParts { get; internal set; }
     public int EmbeddedParts { get; internal set; }
     public int DetachedParts { get; internal set; }
+    internal bool CatalogEnvelope { get; init; }
+    internal DateTimeOffset CacheDate { get; init; }
     public bool Reconstructed { get; internal set; }
     public string? Revision { get; internal set; }
     public string? OutputSha256 { get; internal set; }
@@ -121,6 +123,11 @@ public static partial class ProfileRecovery
 
     public static RecoveryResult ReadOffline(string dataRoot, ProfileRecord record,
         bool allowReconstruction = false, string? expectedRevision = null, CancellationToken token = default)
+        => Recover(dataRoot, record, allowReconstruction, expectedRevision, token, File.OpenRead);
+
+    internal static RecoveryResult Recover(string dataRoot, ProfileRecord record, bool allowReconstruction,
+        string? expectedRevision, CancellationToken token, Func<string,FileStream> open, bool live = false,
+        Func<AttachmentIndex>? onMissingAttachment = null, ResourceAudit? audit = null, bool nestedTrial = false)
     {
         token.ThrowIfCancellationRequested();
         var result = new RecoveryResult(RecoveryIssue.None);
@@ -143,7 +150,7 @@ public static partial class ProfileRecovery
             token.ThrowIfCancellationRequested();
             string path = Resolve(dataRoot, relative, kind);
             if (!visited.Add(path)) throw new Rejected(RecoveryIssue.Ambiguous);
-            using var stream = File.OpenRead(path);
+            using var stream = open(path);
             if (stream.Length > Math.Min(remaining, Olk15Message.DefaultLimit))
                 throw new Rejected(RecoveryIssue.LimitExceeded);
             byte[] bytes = new byte[(int)stream.Length];
@@ -161,9 +168,18 @@ public static partial class ProfileRecovery
         {
             Append(System.Text.Encoding.UTF8.GetBytes(FormattableString.Invariant(
                 $"{record.AccountId}/{record.FolderId}/{record.RecordId}/{record.HasAttachments}/{record.InternetId}")));
-            var cache = Load(record.CachePath, Olk15Kind.Message);
-            if (cache.RecordId != record.RecordId) throw new Rejected(RecoveryIssue.IdentityMismatch);
-            result.ExpectedParts = cache.AttachmentCount;
+            if (live && record.PartiallyDownloaded == true) throw new Rejected(RecoveryIssue.UnknownExpectation);
+            bool native = live && record.NativeSources == 1 && record.Files.Count == 1 &&
+                record.Files[0].BlockId.Length == 40 && record.PartiallyDownloaded == false &&
+                record.HasAttachments.HasValue && !string.IsNullOrWhiteSpace(record.InternetId);
+            Olk15Item? cache = null;
+            try { cache = Load(record.CachePath, Olk15Kind.Message); }
+            catch (Exception e) when (native && e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                Append("no-cache"u8);
+            }
+            if (cache != null && cache.RecordId != record.RecordId) throw new Rejected(RecoveryIssue.IdentityMismatch);
+            result.ExpectedParts = cache?.AttachmentCount;
             Olk15Item? source = null;
             foreach (var file in record.Files)
             {
@@ -191,16 +207,21 @@ public static partial class ProfileRecovery
             if (source == null) throw new Rejected(RecoveryIssue.NoSource);
             using var message = source.OpenMessage();
             if (string.IsNullOrWhiteSpace(message.MessageId) ||
-                !Matches(record.InternetId, message.MessageId) || !Matches(cache.MessageId, message.MessageId) ||
-                (string.IsNullOrWhiteSpace(record.InternetId) && string.IsNullOrWhiteSpace(cache.MessageId)))
+                !Matches(record.InternetId, message.MessageId) || !Matches(cache?.MessageId, message.MessageId) ||
+                (string.IsNullOrWhiteSpace(record.InternetId) && string.IsNullOrWhiteSpace(cache?.MessageId)))
                 throw new Rejected(RecoveryIssue.IdentityMismatch);
             if (message.Headers.Contains("DKIM-Signature") || IsProtected(message.Body!))
                 throw new Rejected(RecoveryIssue.ProtectedContent);
 
+            if (nestedTrial && !native) throw new Rejected(RecoveryIssue.Changed);
+            if (native)
+                return RecoverNative(source, message, record, result, allowReconstruction, audit, nestedTrial);
+
+            if (detached.Count > 0) audit?.ObserveDetachedBody(message.Body!);
             var embedded = Inspect(message);
             ValidateResources(message.Body!);
             result.EmbeddedParts = embedded.Count;
-            if (cache.AttachmentCount is not int count) throw new Rejected(RecoveryIssue.UnknownExpectation);
+            if (cache?.AttachmentCount is not int count) throw new Rejected(RecoveryIssue.UnknownExpectation);
             if (record.HasAttachments is bool flag && flag != (count > 0))
                 throw new Rejected(RecoveryIssue.Ambiguous);
             if (embedded.Count + detached.Count < count) throw new Rejected(RecoveryIssue.MissingPart, "AttachmentCount");
@@ -358,6 +379,12 @@ public static partial class ProfileRecovery
             Check(1);
             base.WriteByte(value);
         }
+    }
+
+    internal static string? CandidatePath(string root, string relative, Olk15Kind kind)
+    {
+        try { return Resolve(root, relative, kind); }
+        catch (Exception e) when (Classify(e) != null) { return null; }
     }
 
     private static string Resolve(string root, string relative, Olk15Kind kind)

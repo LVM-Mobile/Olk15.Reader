@@ -15,7 +15,8 @@ Build locally from the repository root.
 
 ```sh
 dotnet pack src/Olk15.Reader -c Release -o artifacts
-dotnet add path/to/App.csproj package Olk15.Reader --version 1.1.0 --no-restore
+dotnet pack src/Olk15.Profile -c Release -o artifacts
+dotnet add path/to/App.csproj package Olk15.Reader --version 1.2.0-preview.3 --no-restore
 dotnet restore path/to/App.csproj --source ./artifacts --source https://api.nuget.org/v3/index.json
 ```
 
@@ -78,9 +79,14 @@ Validate paths and timestamp units. Avoid logging private fields.
 
 ## Profile inventory and recovery (experimental)
 
-The source checkout includes a separate `src/Olk15.Profile` project. Reference that
-project to use the profile APIs. The published Reader 1.1.0 package contains the
-single-file and offline catalog APIs only.
+Reference `src/Olk15.Profile` or install the matching local `Olk15.Profile` package
+for profile APIs. Both packages use the same preview version. The single-file
+reader can be used independently.
+
+This repository owns OLK15 decoding, catalog interpretation, attachment lookup,
+MIME reconstruction and inventory. Archive.IMAP.Server consumes the libraries
+through its OLK15 adapter. The adapter owns UID assignment, retries and publication.
+The libraries have no IMAP or mail-archiver dependency.
 
 Use an explicit catalog path in a trusted, unchanging copy of the classic Data
 directory. Substitute an account ID from the probe for 1.
@@ -186,9 +192,26 @@ This explicit command invokes macOS sandbox-exec and sqlite3 in read-only mode
 with writes restricted to private staging. It performs an online backup, checks
 the private copy and discards it after reporting. Failure to start the sandbox
 stops capture. Allow space for a full catalog copy. A process crash can leave
-private temporary data. Only catalog capture has been exercised with a running
-SQLite writer. Keep external file reads offline. See the [recovery plan](docs/ProfileRecoveryPlan.md)
-for the remaining validation gates.
+private temporary data. Keep the offline APIs on static copies. The experimental macOS `LiveProfile`
+uses a captured catalog, guarded file access and file stamps. Use an absolute
+catalog path and an account-specific attachment index outside the profile.
+Dispose the profile when finished. `ReadCatalogAsync` returns discovery evidence.
+`Eligible` filters candidates. On first read pass the candidate file stamps to
+`Read` and check its result and file stamps before consuming bytes. Revalidate
+an existing binding against the saved digest and length on every subsequent read.
+For an unbound message restored from a saved catalog, `ReadPending` also
+handles a device number change after a volume remount. It requires a matching
+catalog fingerprint and a complete set of files moving together to the
+captured catalog device. Paths, inodes, lengths and both timestamps must match.
+Before binding, recheck the current candidates against
+`attempt.RemountedCandidates ?? savedFiles` and verify the actual read stamps
+and MIME digest. Only persist new evidence on a successful bind. The device
+number alone cannot identify a volume or prove previous message contents.
+The catalog fingerprint and content revision cover different evidence.
+A live scan cannot guarantee an atomic snapshot of all external files.
+
+`FixtureProfile` and `FixtureInventory` support generated or partial offline
+macOS test datasets. Their looser discovery rules are separate from live eligibility.
 
 ## Test
 

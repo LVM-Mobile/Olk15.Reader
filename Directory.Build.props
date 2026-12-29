@@ -4,5 +4,6 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
+    <Version>1.2.0-preview.3</Version>
   </PropertyGroup>
 </Project>
