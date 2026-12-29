@@ -78,6 +78,10 @@ public sealed class MacCatalogCapture : IDisposable
             await drain.ConfigureAwait(false);
             if (process.ExitCode != 0 || !File.Exists(capture.DatabasePath))
                 throw new IOException("Protected catalog capture failed. Use an offline copy.");
+            // The helper has released the live catalog. Give the private copy
+            // its own validation budget even when the backup used most of its minute.
+            timeout.Token.ThrowIfCancellationRequested();
+            timeout.CancelAfter(TimeSpan.FromMinutes(2));
             using (var db = new SqliteConnection(new SqliteConnectionStringBuilder
             {
                 DataSource = capture.DatabasePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false
@@ -95,6 +99,12 @@ public sealed class MacCatalogCapture : IDisposable
             }
             ProfileCatalog.Probe(capture.DatabasePath, timeout.Token);
             return capture;
+        }
+        catch (SqliteException error) when (error.SqliteErrorCode == 9)
+        {
+            capture.Dispose();
+            token.ThrowIfCancellationRequested();
+            throw new TimeoutException("Private catalog validation interrupted.", error);
         }
         catch
         {

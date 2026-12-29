@@ -16,7 +16,7 @@ Build locally from the repository root.
 ```sh
 dotnet pack src/Olk15.Reader -c Release -o artifacts
 dotnet pack src/Olk15.Profile -c Release -o artifacts
-dotnet add path/to/App.csproj package Olk15.Reader --version 1.2.0-preview.3 --no-restore
+dotnet add path/to/App.csproj package Olk15.Reader --version 1.2.0-preview.4 --no-restore
 dotnet restore path/to/App.csproj --source ./artifacts --source https://api.nuget.org/v3/index.json
 ```
 

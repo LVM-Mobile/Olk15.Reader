@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In 1.2.0-preview.4, macOS capture keeps the one-minute limit on the live catalog and allows two additional minutes to validate the private copy.
+
 - Added guarded first reads after a macOS volume remount for pending native and cached mail in Olk15.Profile.
 
 - Consolidated classic Outlook attachment discovery, guarded macOS reads, catalog fingerprints, native and cached recovery, and inventory in Olk15.Profile.
